@@ -16,6 +16,8 @@ for e in edges {
     print(e.i, e.j, String(format: "off %.4f psr %.1f ov %.1f drift %@", e.offset, e.confidence, e.overlap,
                            e.driftPPM.map { String(format: "%.1fppm %.1fms", $0, e.driftMs!) } ?? "-"))
 }
-let (g, l) = SyncEngine.buildGroups(count: sigs.count, edges: edges, durations: sigs.map { Double($0.count) / 4000 }, isRecorder: isRec)
+let facts = (0..<sigs.count).map { SyncEngine.ClipFacts(duration: Double(sigs[$0].count) / 4000, isRecorder: isRec[$0], camera: "cam\($0)", recorded: nil) }
+let (g, l, rej) = SyncEngine.buildGroups(count: sigs.count, edges: edges, facts: facts)
+print("rejected", rej.map { "\($0.edge.i)-\($0.edge.j): \($0.reason)" })
 for gg in g { print(gg.members.map { "\($0)@\(String(format: "%.3f", gg.position[$0]!))" }, gg.conflicts.map { "\($0.0)-\($0.1)" }) }
 print("unsynced", l)

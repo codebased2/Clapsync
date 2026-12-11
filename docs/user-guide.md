@@ -48,6 +48,30 @@ Press **Sync** (⌘R). The status bar shows two stages:
 
 Press **Cancel** (⌘.) at any time.
 
+### The sync cache (ClapsyncTemp)
+
+The first sync of a shoot reads every file. While it does, Clapsync saves what it learned next to the
+footage, in a `ClapsyncTemp` folder inside each media folder:
+
+```
+Canon 5D/
+├── 0Z5A8327.MOV
+├── 0Z5A8328.MOV
+└── ClapsyncTemp/
+    ├── 0Z5A8327.MOV.clap
+    ├── 0Z5A8328.MOV.clap
+    └── matches.json
+```
+
+Next time (after quitting, after adding clips, or after changing an option), files and pairs already in
+the cache are skipped. The status bar shows how many came from the cache. Good to know:
+
+- the cache travels with the footage: copy or move the folder, or the whole drive, and it still works;
+- if a clip is changed or re-copied (different size or date), its cache is ignored and rebuilt;
+- if a folder can't be written to (a locked card), the cache goes to `~/Library/Caches/Clapsync` instead;
+- deleting a `ClapsyncTemp` folder is always safe. **Options › Delete Cache** removes them all for the
+  loaded shoot. Turn the cache off in Options if you don't want anything written next to your media.
+
 ### Reading the timeline
 
 - **Rows** are cameras and recorders. A camera only gets a second row if two of its clips overlap in time,
@@ -68,8 +92,24 @@ Orange warnings below the timeline mean:
   is exact at the start of the overlap and slips by N ms by the end. Under about one frame (42 ms at 24 fps)
   you won't see it, which is why only larger drift is reported. For long interviews, re-sync later sections
   by hand in Premiere, or split the take.
-- **"… also match each other N ms differently"**: the clips in a group don't all agree. Usually one weak
-  match. Check that group before cutting.
+- **"… also match each other N ms differently"**: the clips in a group don't all agree, by a small amount
+  (0.1–2 s). Usually one weak match. Check that group before cutting.
+
+### Ignored matches
+
+Below the warnings, a collapsed list shows **sound matches that were ignored because they were
+impossible**, each with its reason:
+
+| Reason | What happened |
+|---|---|
+| *two CamA clips would overlap* | The match would put two clips from the same camera on top of each other. A camera can't record two clips at once. |
+| *CamA recording times disagree by N min* | The match contradicts the camera's own clock by more than 5 minutes. |
+| *recording times are N hours apart* | Two clips recorded on different days (by their metadata) matched the same sound, typically the same song played twice. |
+| *matched the same sound at another moment, probably repeated music* | Two clips already placed by stronger matches also matched each other at a different time. |
+
+Matches whose sound fits two different moments almost equally well are treated as ambiguous and never used.
+These checks are why a show with repeated music, or two days of the same event, no longer collapse into one
+group.
 
 ## 4. Options (toolbar › sliders icon)
 
@@ -127,7 +167,8 @@ Sequence* with **Sync Point: In Points**, or simply cut on the stacked tracks.
 | Problem | What to do |
 |---|---|
 | A clip stays unsynced | Does it have audible sound recorded at the same time as another file? Lower **Match strictness** to 11–12 and sync again. Very short clips (a few seconds) are hard; anything over about 5 s of shared sound is usually fine. |
-| A clip lands in the wrong place | Raise **Match strictness** to 18–20 and sync again, or remove the clip. Usually caused by music or a PA that repeats. |
+| A clip lands in the wrong place | Usually music or a PA that repeats. Check the *ignored matches* list, raise **Match strictness** to 18–20 and sync again, or remove the clip. Keeping each day's footage in its own folder (and camera clocks set) lets the recording-time checks do their job. |
+| Re-sync reads every file again | Check **Options › Keep a sync cache** is on and that the footage folder can be written to. |
 | Too many "cameras" | Clapsync names cameras from folders. Put each camera's files in their own folder, or check the sidebar headings to see which folder was used. |
 | A file is skipped with "no audio track" | The file has no sound. It can't be synced by waveform. |
 | A file is skipped as unsupported | Install ffmpeg (`brew install ffmpeg`) and add it again. Blackmagic RAW and Canon RAW can't be read; sync their proxies instead. |
