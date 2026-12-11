@@ -2,10 +2,17 @@
 
 <h1 align="center">Clapsync</h1>
 
-<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a></p>
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift / SwiftUI">
+  <img src="https://img.shields.io/badge/exports-Premiere%20Pro%20XML-9999FF" alt="Premiere Pro XML">
+</p>
 
 <p align="center"><b>Sync your cameras and audio recorders by their sound, then send a ready-made timeline to Premiere Pro.</b><br>
 A free, native macOS app that does the job PluralEyes used to do.</p>
+
+<p align="center"><img src="docs/media/sync-timeline.gif" width="860" alt="Animation: camera clips scattered across four tracks slide into place beside the recorder's waveform and turn coloured once synced"></p>
 
 ---
 
@@ -20,6 +27,33 @@ Drop the whole shoot on Clapsync, press **Sync**, and it:
    or turn into a multicam.
 
 Everything runs on your Mac. No account, no internet, no subscription, no plug-in panel.
+
+## See it work
+
+> The animations below are illustrations of what Clapsync does, drawn to match the app.
+
+### 1 · Drop in the shoot, press Sync
+
+Every clip lands on its camera's track at the exact moment it was recorded (the animation at the top). The
+recorder's clean audio sits underneath, and the waveforms line up peak for peak. Export, and Premiere opens
+the same layout: one video track per camera, camera audio as original stereo, recorder tracks below.
+
+### 2 · How a match is found
+
+Clapsync slides each camera's sound along the recorder and scores every possible offset. Real overlap shows up
+as one sharp spike far above everything else. That spike gives the offset to the sample, and its height is
+the confidence. A quiet, tinny on-camera mic still matches a clean lav, because only timing counts, not
+loudness or tone.
+
+<p align="center"><img src="docs/media/how-matching.gif" width="760" alt="A camera waveform scanning across a recorder waveform while a match-score graph spikes at the correct offset"></p>
+
+### 3 · Wrong matches are refused
+
+At a gig, wedding or show, the same song plays more than once, and sound alone can match the wrong moment.
+Clapsync checks every match against the clips' own recording times and refuses the impossible ones: a camera
+overlapping itself, or Day 2 footage landing on Day 1. Every refusal is listed with its reason.
+
+<p align="center"><img src="docs/media/safeguard.gif" width="760" alt="A Day 2 clip tries to snap onto the same song on Day 1, is refused because it was recorded 24 hours later, and syncs with Day 2's recorder instead"></p>
 
 ## Why it exists
 
