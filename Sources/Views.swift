@@ -541,6 +541,12 @@ struct ExportSheet: View {
                     }
                     .pickerStyle(.radioGroup)
                     Divider()
+                    Picker("Stereo audio", selection: $state.stereoStyle) {
+                        Text("Premiere native (recommended)").tag(StereoStyle.premiereNative)
+                        Text("Single track (older method)").tag(StereoStyle.singleTrack)
+                    }
+                    Text("Both give one stereo clip per camera clip in Premiere. Premiere native writes stereo the way Premiere's own XML does; try the older method only if audio doesn't come in.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Toggle("Split 2-channel recorder files into two mono tracks", isOn: $state.splitRecorderChannels)
                     Text("Use this when your recorder puts boom and lav on separate channels. Camera audio is never split: a single stereo stream stays one stereo clip linked to its video.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
