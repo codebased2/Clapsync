@@ -77,6 +77,7 @@ final class AppState: ObservableObject {
     @Published var cacheBytes: Int64 = 0
     @Published var splitRecorderChannels = false
     @Published var disableCameraAudio = false
+    @Published var stereoStyle: StereoStyle = .premiereNative
     @Published var includeUnsynced = true
     @Published var sequenceFPS: Rational? = nil      // nil = match the clips
     @Published var showExportSheet = false
@@ -518,7 +519,7 @@ final class AppState: ObservableObject {
             }
         }
         let opt = ExportOptions(fps: fps, splitRecorderChannels: splitRecorderChannels,
-                                disableCameraAudio: disableCameraAudio, size: commonSize)
+                                disableCameraAudio: disableCameraAudio, stereoStyle: stereoStyle, size: commonSize)
         let xml = XMLWriter(options: opt).document(projectName: projectName, sequences: seqs)
         do {
             try xml.write(to: url, atomically: true, encoding: .utf8)

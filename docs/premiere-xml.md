@@ -35,29 +35,67 @@ most half a frame of rounding is added to the sample-accurate sync.
 
 ## Audio: brought in as original
 
-Audio tracks follow the file's real layout:
+Audio follows the source file's real layout:
 
 | Source file | What you get in Premiere |
 |---|---|
-| One **stereo** stream (iPhone `.MOV`, most cameras, stereo WAV) | **One stereo clip** on one stereo track, linked to its video. Never split onto A1/A2. |
+| One **stereo** stream (iPhone `.MOV`, most cameras, stereo WAV) | **One stereo clip** on one stereo track, linked to its video |
 | One **mono** stream | One mono clip on a mono track |
-| **Several streams** (e.g. two mono streams) | One track per stream, in file order |
-| A **multichannel** stream (4–8 ch poly WAV) | One mono track per channel |
+| A **multichannel** stream or several streams (poly WAV, 4-ch camera) | One mono track per channel |
 | 2-channel recorder file, with *Split 2-channel recorder files* on | Two mono tracks, left and right |
 
-Per audio clip, Clapsync writes what Premiere itself writes in its own XML exports:
+### How stereo is written
 
-- `premiereChannelType="stereo"` or `"mono"` on each audio `<clipitem>`;
-- `premiereTrackType="Stereo"` or `"Mono"` on each audio `<track>`, with `currentExplodedTrackIndex="0"` and
-  `totalExplodedTrackCount="1"`;
-- `<sourcetrack>` with `<mediatype>audio</mediatype>` and the stream's `<trackindex>`;
-- on the file: `<channelcount>` and `<layout>stereo</layout>` or `<layout>mono</layout>`;
-- `<masterclipid>` on every clip, so the video and audio of one file are known to be one master clip;
-- `<link>` entries tying each video clip to its audio clips (with `<groupindex>`), so they move together;
-- the sequence's stereo output bus (`<outputs>`, two channel groups).
+Premiere's own FCP7 XML describes a stereo track as an **exploded pair**, and Clapsync writes it the same
+way (*Stereo audio: Premiere native*, the default):
 
-Without the channel-type tags, Premiere can quietly skip audio clips that sit on stereo tracks; early versions
-of Clapsync had that bug.
+```xml
+<sequence id="sequence-1" explodedTracks="true">
+  …
+  <track premiereTrackType="Stereo" currentExplodedTrackIndex="0" totalExplodedTrackCount="2">
+    <clipitem id="clipitem-2" premiereChannelType="stereo">
+      … <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+    </clipitem>
+    <enabled>TRUE</enabled><locked>FALSE</locked>
+    <outputchannelindex>1</outputchannelindex>
+  </track>
+  <track premiereTrackType="Stereo" currentExplodedTrackIndex="1" totalExplodedTrackCount="2">
+    <clipitem id="clipitem-3" premiereChannelType="stereo">
+      … <sourcetrack><mediatype>audio</mediatype><trackindex>2</trackindex></sourcetrack>
+    </clipitem>
+    …
+    <outputchannelindex>2</outputchannelindex>
+  </track>
+```
+
+The two `<track>` elements are the left and right halves of **one** stereo track: Premiere joins them on
+import, so the timeline shows a single stereo track with a single stereo clip, linked to its video. It is not
+split onto two tracks.
+
+Early Clapsync builds wrote a stereo clip as one `<track>` without the exploded pair, and Premiere imported
+those sequences with no audio. The older single-track form is still available as *Stereo audio: Single
+track* in the export window, in case a particular Premiere version prefers it.
+
+### Other audio details
+
+- Each audio `<clipitem>` has a `<sourcetrack>` naming the file channel it plays, a `<masterclipid>`, and
+  `<link>`s (with `<groupindex>`) to its video and to the other half of its stereo pair.
+- A stereo file is described as one `<audio>` with `<channelcount>2</channelcount>`. A mono or
+  multichannel file lists **each channel as its own mono `<audio>`** with
+  `<audiochannel><sourcechannel>n</sourcechannel></audiochannel>`; otherwise Premiere plays only the first
+  channel.
+- The sequence has a two-channel stereo output bus (`<outputs>`).
+
+## Clips at other frame rates
+
+A clip's `<in>`, `<out>` and `<duration>` count frames **at the clip's own rate** (its `<rate>`), while
+`<start>` and `<end>` count sequence frames. A 25p clip in a 23.976 sequence keeps its full length and
+correct position.
+
+## Timecode
+
+Video files carry a `<timecode>` at their own rate. Audio-only files carry none, so Premiere reads the
+recorder's real (BWF) timecode itself.
 
 ## No crossfades
 
@@ -80,7 +118,8 @@ at the new folder once and the rest follows.
 
 - Clips' own source timecode isn't written into the XML. Placement is by sync position; Premiere still reads
   each file's real timecode.
-- Clips at a different frame rate from the sequence are placed at the right time but not conformed.
+- Clips at a different frame rate from the sequence play at their own rate in it (Premiere's usual
+  behaviour); they aren't conformed.
 - Older Premiere versions (CS6/CC 2013) had trouble when one XML mixes mono and stereo clips. Current versions
   handle it.
 
@@ -100,3 +139,10 @@ for seq in root.iter("sequence"):
 print("transitions:", len(list(root.iter("transitionitem"))))
 EOF
 ```
+
+## Credits
+
+The exploded-stereo layout, per-channel `<audio>` descriptions and clip-rate frame counting follow what
+Premiere Pro writes itself, as documented and tested by
+[Align](https://github.com/FedyaLight/align) (GPL-3.0), an open-source audio/video sync app. Clapsync's
+writer is its own code.

@@ -132,7 +132,9 @@ the XML says exactly which one is meant.
 
 **Audio**
 - Camera audio is always brought in **as original**. A clip with one stereo stream (iPhone and most cameras)
-  becomes one stereo clip on one audio track, linked to its video. It is never split onto two tracks.
+  becomes one stereo clip on one stereo track, linked to its video.
+- *Stereo audio*: **Premiere native** (default) writes stereo exactly as Premiere's own XML does. If audio
+  ever fails to come in with your Premiere version, export again with **Single track (older method)**.
 - *Split 2-channel recorder files into two mono tracks*: use this when your recorder puts different mics on
   left and right (boom on one, lav on the other).
 - *Disable camera audio in the sequence*: camera sound is kept but switched off, so you hear only the
@@ -174,6 +176,7 @@ Sequence* with **Sync Point: In Points**, or simply cut on the stacked tracks.
 | A file is skipped as unsupported | Install ffmpeg (`brew install ffmpeg`) and add it again. Blackmagic RAW and Canon RAW can't be read; sync their proxies instead. |
 | Premiere says media is offline | The XML stores full file paths. If you moved the footage or are importing on another Mac, relink once in Premiere. |
 | Lips slip late in a long take | Check the drift warning. Re-sync the later part by hand, or split the take. |
+| Sequence imports with no audio | Make sure you exported with a current build (the first builds had this bug). Then try *Stereo audio: Single track* in the export window. |
 | Wrong frame rate in Premiere | Re-export and pick the rate in the export window. 23.976 ≠ 24. |
 
 ## Keyboard shortcuts

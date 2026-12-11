@@ -40,6 +40,7 @@ at different times. That is the job Clapsync is built for.
 | **Adobe Premiere Pro** | **Works with it.** Main target: the exported XML imports directly. |
 | **DaVinci Resolve** and other apps that import **Final Cut Pro 7 XML** | **Should work.** The XML is standard FCP7 *xmeml*, but only Premiere has been tested so far. |
 | **Final Cut Pro (X/11)** | **Indirect.** FCP uses FCPXML, not FCP7 XML. Convert with a tool such as 7toX. |
+| **[Align](https://github.com/FedyaLight/align)** (open source, GPL-3.0) | **Related project.** A cross-platform sync app with more export formats (FCPXML, AAF, OTIO) and timecode support. Clapsync's Premiere audio layout follows what Align documents and tests. |
 | **Avid Media Composer** | **Not supported.** It doesn't import FCP7 XML. |
 | **ffmpeg** (optional) | **Used if installed.** Only for formats macOS can't open itself, such as AVCHD `.MTS`. |
 
@@ -105,8 +106,10 @@ at different times. That is the job Clapsync is built for.
 - Warns about mixed frame rates.
 - Layout: **one timeline with one track per camera** (PluralEyes style), or **one sequence per sync group**.
 - **Camera audio comes in as original.** A single stereo stream (iPhone `.MOV` and most cameras) stays one
-  stereo clip on its A track, linked to its video, never split onto A1/A2. Files with separate streams keep
-  separate tracks.
+  stereo clip on one stereo track, linked to its video. Stereo is written the way Premiere's own XML writes
+  it, so it imports reliably. Mono and multichannel files get one track per channel, with every channel
+  audible.
+- Clips at other frame rates (a 25p camera in a 23.976 project) keep their correct length and position.
 - Option to split 2-channel recorder files into two mono tracks (boom on one channel, lav on the other).
 - Option to disable camera audio in the sequence.
 - **No crossfades or transitions** are written; Premiere can't import audio crossfades from XML.
