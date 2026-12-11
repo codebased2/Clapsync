@@ -2,6 +2,8 @@
 
 <h1 align="center">Clapsync</h1>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a></p>
+
 <p align="center"><b>Sync your cameras and audio recorders by their sound, then send a ready-made timeline to Premiere Pro.</b><br>
 A free, native macOS app that does the job PluralEyes used to do.</p>
 
@@ -174,3 +176,8 @@ Known gaps, so nothing surprises you:
 
 Clapsync never connects to the internet. It reads your media files and writes only two things: the XML you
 save, and its `ClapsyncTemp` cache folders beside the footage (safe to delete at any time).
+
+## License
+
+Clapsync is free and open source under the [MIT License](LICENSE). Use it, change it, share it, including
+commercially; just keep the copyright notice.
