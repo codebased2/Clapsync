@@ -1,0 +1,6 @@
+build/
+*.app
+build.log
+.DS_Store
+Sample Shoot/
+*.f32

@@ -1,0 +1,158 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="Clapsync icon"></p>
+
+<h1 align="center">Clapsync</h1>
+
+<p align="center"><b>Sync your cameras and audio recorders by their sound, then send a ready-made timeline to Premiere Pro.</b><br>
+A free, native macOS app that does the job PluralEyes used to do.</p>
+
+---
+
+## What it does
+
+You shot on several cameras and recorded clean sound on a separate recorder. No timecode, maybe no slate.
+Drop the whole shoot on Clapsync, press **Sync**, and it:
+
+1. listens to every clip and recording and finds where they overlap, to a fraction of a frame;
+2. puts each camera on its own track, all clips lined up in time, recorder audio underneath;
+3. writes a **Premiere Pro XML** you import with *File › Import*. You get one synced sequence, ready to cut
+   or turn into a multicam.
+
+Everything runs on your Mac. No account, no internet, no subscription, no plug-in panel.
+
+## Why it exists
+
+PluralEyes was the standard tool for waveform sync for over a decade. Maxon put it into *limited maintenance
+mode* on 1 February 2023, and new releases, perpetual licences and support have since ended. Recent macOS and
+Premiere versions keep breaking the copies people still have. The sync built into editing apps works for a
+camera and its recorder, but it struggles with a full day of footage across many cameras that start and stop
+at different times. That is the job Clapsync is built for.
+
+## Programs it replaces or works with
+
+| Program | Relationship |
+|---|---|
+| **PluralEyes 3 / 4 / 2023** (Red Giant, Maxon) | **Replaces it.** Same idea: drop footage in, sync by waveform, export a timeline. Discontinued; Clapsync is a free, maintained replacement. |
+| **DualEyes** (Red Giant) | **Replaces it** for syncing a camera to a separate recorder. |
+| **Premiere Pro › Synchronize / Merge Clips / Multi-Camera Source Sequence** | **Does the syncing before Premiere.** Syncs a whole shoot, all cameras and recorders at once, including clips that only overlap each other. Premiere then just imports the result. |
+| **DaVinci Resolve auto-sync**, **Final Cut Pro synchronized clips** | **Alternative** for people who'd rather sync outside the editor, or across many cameras in one pass. |
+| **Syncaila**, **CamHeard**, **KlikSync**, **TicTacSync** and other paid waveform-sync apps | **Free alternative** with the same core job. |
+| **Tentacle Sync Studio** and other timecode tools | **Different method.** Those read timecode; Clapsync needs no timecode, only sound. They can be used together. |
+| **Adobe Premiere Pro** | **Works with it.** Main target: the exported XML imports directly. |
+| **DaVinci Resolve** and other apps that import **Final Cut Pro 7 XML** | **Should work.** The XML is standard FCP7 *xmeml*, but only Premiere has been tested so far. |
+| **Final Cut Pro (X/11)** | **Indirect.** FCP uses FCPXML, not FCP7 XML. Convert with a tool such as 7toX. |
+| **Avid Media Composer** | **Not supported.** It doesn't import FCP7 XML. |
+| **ffmpeg** (optional) | **Used if installed.** Only for formats macOS can't open itself, such as AVCHD `.MTS`. |
+
+## Features
+
+**Getting footage in**
+- Drag and drop files, folders or whole card dumps; folders are searched recursively and hidden files skipped.
+- *Add Media…* (⌘O), or *Open With › Clapsync* from Finder.
+- Reads anything macOS can play (MOV, MP4, M4V, MXF where supported, WAV/BWF, AIFF, M4A, MP3, CAF…). Uses
+  ffmpeg, if installed, for the rest (AVCHD `.MTS`/`.M2TS`, MKV, WebM…).
+- Every clip shows a thumbnail, exact frame rate, resolution (rotated phone clips handled), audio layout
+  (mono / stereo / multichannel / several streams) and length.
+
+**Knows which camera shot what**
+- Each file is assigned to a camera from its folder: `CamA/`, `B-Cam/`, `Sound/`…
+- Card folders that say nothing are skipped (`DCIM`, `100CANON`, `PRIVATE/M4ROOT/CLIP`, `XDROOT`, `AVCHD`…), so
+  `Day1/CamA/DCIM/100CANON/MVI_0001.MOV` belongs to **CamA**.
+- If everything sits in one folder, the filename prefix is used: `A001C003` → A, `IMG_` → IMG, `GX01` → GX,
+  `ZOOM0001` → ZOOM.
+- The sidebar groups clips by camera; one camera = one track on the timeline and in Premiere.
+
+**Syncing**
+- Matches every recorder against every clip, and cameras against each other, so a B-camera that never overlaps
+  the recorder still syncs through camera A.
+- Sample-accurate matching (band-limited GCC-PHAT cross-correlation, sub-sample peak refinement). Placement is
+  exact to about a millisecond before rounding to frames.
+- Robust to different microphones, levels, EQ and background noise. A camera's tinny scratch track matches a
+  clean lav recording.
+- Rejects false matches caused by steady hum, air conditioning or electrical noise.
+- Long takes with drifting clocks still lock: if a whole-clip match fails, it retries on 90-second sections.
+- **Clock-drift measurement**: warns when a camera runs fast or slow by more than one frame over a take, with
+  the amount in ms.
+- Consistency check: if two clips match each other differently from how the group placed them, the group is
+  flagged.
+- Groups (separate scenes or takes) are ordered by recording time from the file metadata.
+- A match-strictness slider for noisy or very short clips (default 14; unrelated audio scores about 7–9).
+- Clips that match nothing are never guessed: they go to the end of their camera's track, marked as unsynced.
+- Uses every CPU core; reads four files at once; can be cancelled at any time (⌘.).
+
+**Seeing the result**
+- Timeline with one track per camera and recorder, waveforms drawn on every clip, sync-group numbers on the
+  ruler, and zoom from the whole day down to single frames.
+- Hover any clip for its start time, which clip it was matched to, the match confidence and the drift.
+- Drift and consistency warnings are listed under the timeline.
+- A coloured group badge beside each clip in the sidebar.
+- Right-click a clip to reveal it in Finder or remove it; Delete removes the selection.
+
+**Exporting to Premiere Pro (⌘E)**
+- Shows the frame rates found in your clips before anything is written, so you can confirm or change the
+  sequence rate. 23.976 and 24 are never confused: 23.976 is written as timebase 24 with NTSC on, 24 as
+  timebase 24 with NTSC off.
+- Warns about mixed frame rates.
+- Layout: **one timeline with one track per camera** (PluralEyes style), or **one sequence per sync group**.
+- **Camera audio comes in as original.** A single stereo stream (iPhone `.MOV` and most cameras) stays one
+  stereo clip on its A track, linked to its video, never split onto A1/A2. Files with separate streams keep
+  separate tracks.
+- Option to split 2-channel recorder files into two mono tracks (boom on one channel, lav on the other).
+- Option to disable camera audio in the sequence.
+- **No crossfades or transitions** are written; Premiere can't import audio crossfades from XML.
+- Option to include or leave out the clips that didn't match.
+- Saves next to your footage by default. Then shows the full path, with **Reveal in Finder**, **Copy Path**
+  and **Open in Premiere Pro** buttons.
+
+## Requirements
+
+- A Mac with macOS 13 Ventura or later (Apple Silicon or Intel).
+- Apple's free **Command Line Tools**, to build the app once. macOS offers to install them the first time.
+- Optional: `brew install ffmpeg` for AVCHD and other formats macOS can't read.
+
+## Install
+
+There's no signed download yet. You build it on your own Mac, which takes about a minute:
+
+```bash
+git clone https://github.com/codebased2/clapsync.git
+cd clapsync
+./build.sh            # or double-click build.command in Finder
+```
+
+`Clapsync.app` appears in the folder and opens. Drag it to Applications. Because you built it yourself,
+macOS doesn't show an "unidentified developer" warning.
+
+## Quick start
+
+1. Drop your shoot folder (cameras and recorder) on the Clapsync window.
+2. Press **Sync** (⌘R).
+3. Check the timeline: one track per camera, clips lined up.
+4. Press **Export XML** (⌘E), confirm the frame rate, save.
+5. In Premiere Pro: *File › Import…* and choose the XML.
+
+The [User Guide](docs/user-guide.md) covers every option and what to do when something doesn't sync.
+
+## Documentation
+
+- [User Guide](docs/user-guide.md): step by step, options, Premiere import, troubleshooting
+- [How it works](docs/how-it-works.md): the sync algorithm in plain terms
+- [Premiere XML details](docs/premiere-xml.md): exactly what is written and why
+- [Building and testing](docs/building.md): build options, test footage, engine tests
+
+## Limitations
+
+Known gaps, so nothing surprises you:
+
+- **Drift is reported, not corrected.** PluralEyes 3.5+ could stretch drifting clips. Clapsync tells you how
+  much and where, but doesn't change clip speed.
+- **No timecode sync.** It uses sound only. Clips without audio can't be placed.
+- **Mixed frame rates** are placed correctly in time but not conformed.
+- **Source timecode isn't carried into the XML.** Clips are placed by sync position, and Premiere still reads
+  each file's real timecode.
+- No saving of a Clapsync session, and no manual nudging of clips in the app yet.
+- The match-strictness default was tuned on test material. Check the result on your first real shoot.
+- macOS only.
+
+## Privacy
+
+Clapsync never connects to the internet. It only reads your media files and writes the XML you save.
