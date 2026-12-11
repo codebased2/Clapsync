@@ -14,11 +14,6 @@ enum MediaError: LocalizedError {
     }
 }
 
-struct Analysis {
-    var signal: [Float]      // 4 kHz, conditioned, for matching
-    var envelope: [Float]    // 0...1 peak envelope for drawing
-}
-
 enum MediaIO {
     static let videoExt: Set<String> = ["mov", "mp4", "m4v", "mxf", "avi", "mts", "m2ts", "3gp", "mkv", "webm", "mpg", "mpeg", "braw", "crm"]
     static let audioExt: Set<String> = ["wav", "bwf", "aif", "aiff", "aifc", "mp3", "m4a", "caf", "aac", "flac", "ogg", "opus"]
@@ -40,7 +35,10 @@ enum MediaIO {
             if isDir.boolValue {
                 if let en = fm.enumerator(at: u, includingPropertiesForKeys: [.isRegularFileKey],
                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
-                    for case let f as URL in en where isMedia(f) { out.append(f) }
+                    for case let f as URL in en {
+                        if f.lastPathComponent == ClapCache.folderName { en.skipDescendants(); continue }
+                        if isMedia(f) { out.append(f) }
+                    }
                 }
             } else if isMedia(u) {
                 out.append(u)
@@ -63,6 +61,7 @@ enum MediaIO {
         var m = MediaInfo(url: url, kind: vtracks.isEmpty ? .audio : .video, duration: dur.seconds)
         if let item = try? await asset.load(.creationDate), let d = try? await item.load(.dateValue) {
             m.recordedAt = d
+            m.metadataDate = d
         } else {
             m.recordedAt = fileDate(url, duration: dur.seconds)
         }
@@ -110,7 +109,8 @@ enum MediaIO {
 
     // MARK: decode
 
-    static func analyse(_ m: MediaInfo) async throws -> Analysis {
+    static func analyse(_ m: MediaInfo, useCache: Bool = true) async throws -> Analysis {
+        if useCache, let a = ClapCache.loadAnalysis(for: m.url, sampleRate: Int(analysisRate)) { return a }
         var raw: [Float]
         do {
             raw = try await decodeAV(m.url)
@@ -123,7 +123,9 @@ enum MediaIO {
         var sig = decimateBy2(raw)
         raw = []
         condition(&sig, sampleRate: analysisRate)
-        return Analysis(signal: sig, envelope: env)
+        let a = Analysis(signal: sig, envelope: env)
+        if useCache { ClapCache.saveAnalysis(a, for: m.url, sampleRate: Int(analysisRate)) }
+        return a
     }
 
     static func envelope(_ x: [Float], points: Int = 1200) -> [Float] {

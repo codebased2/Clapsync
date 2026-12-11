@@ -45,7 +45,8 @@ struct MediaInfo: Identifiable, Hashable {
     var height = 0
     var audio: [AudioStreamInfo] = []
     var camera = ""                 // track this clip belongs to (from its folder or filename)
-    var recordedAt: Date? = nil
+    var recordedAt: Date? = nil       // best guess of recording start, for ordering
+    var metadataDate: Date? = nil     // recording start from the file's own metadata only (trusted for checks)
     var name: String { url.lastPathComponent }
     var hasAudio: Bool { !audio.isEmpty }
 

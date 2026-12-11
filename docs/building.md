@@ -26,7 +26,8 @@ Sources/
   ClapsyncApp.swift   app entry point, menus, keyboard shortcuts, Finder "Open With"
   AppState.swift      app logic: adding media, syncing, timeline layout, export
   Views.swift         SwiftUI interface: sidebar, timeline, options, export windows
-  Engine.swift        sync engine: FFT, GCC-PHAT, confidence, drift, grouping (no UI, portable)
+  Engine.swift        sync engine: FFT, GCC-PHAT, confidence, drift, constrained grouping (no UI, portable)
+  Cache.swift         ClapsyncTemp sync cache: .clap analysis files and matches.json
   MediaIO.swift       reading files with AVFoundation; ffmpeg fallback
   Model.swift         media info, frame rates, camera naming from folders and filenames
   XMLExport.swift     Premiere / FCP7 XML writer
@@ -57,7 +58,7 @@ Drop the folder on Clapsync and check the results against the table.
 
 ## Engine test without the app
 
-`Engine.swift` only needs Foundation (and Accelerate on macOS; elsewhere it falls back to a plain FFT), so it
+`Engine.swift` and `Cache.swift` only need Foundation (and Accelerate on macOS; elsewhere it falls back to a plain FFT), so it
 can be tested from the command line, even on Linux:
 
 ```bash
@@ -66,7 +67,7 @@ for f in "Sample Shoot"/*; do
   b=$(basename "$f"); suf=""; [[ $b == *.wav ]] && suf=".rec"
   ffmpeg -v error -y -i "$f" -vn -ac 1 -ar 4000 -f f32le "raw/$b$suf.f32"
 done
-swiftc -O Sources/Engine.swift Tests/main.swift -o enginetest
+swiftc -O Sources/Engine.swift Sources/Cache.swift Tests/main.swift -o enginetest
 ./enginetest raw/*.f32
 ```
 

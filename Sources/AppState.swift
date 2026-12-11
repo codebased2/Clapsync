@@ -43,6 +43,7 @@ struct SyncResult {
     var groups: [Group] = []
     var unsynced: [UUID] = []
     var unreadable: [UUID: String] = [:]
+    var rejected: [String] = []       // matches refused because they were physically impossible
     var elapsed: Double = 0
 }
 
@@ -72,6 +73,8 @@ final class AppState: ObservableObject {
     @Published var status = "Drop camera clips and audio recordings to begin."
     @Published var threshold: Double = 14
     @Published var measureDrift = true
+    @Published var useCache = true                // keep analysis + matches in ClapsyncTemp folders
+    @Published var cacheBytes: Int64 = 0
     @Published var splitRecorderChannels = false
     @Published var disableCameraAudio = false
     @Published var includeUnsynced = true
@@ -177,6 +180,7 @@ final class AppState: ObservableObject {
             CameraNaming.assign(&media)
             result = nil
             busy = false
+            refreshCacheSize()
             status = summaryLine()
             if !skipped.isEmpty {
                 alertMessage = "Skipped \(skipped.count) file\(skipped.count == 1 ? "" : "s"):\n" + skipped.prefix(12).joined(separator: "\n")
@@ -204,6 +208,18 @@ final class AppState: ObservableObject {
         guard !busy else { return }
         media = []; signals = [:]; envelopes = [:]; thumbnails = [:]; result = nil
         status = "Drop camera clips and audio recordings to begin."
+    }
+
+    func refreshCacheSize() {
+        let urls = media.map { $0.url }
+        Task.detached { let b = ClapCache.sizeOnDisk(for: urls); await MainActor.run { AppState.shared.cacheBytes = b } }
+    }
+
+    func clearCache() {
+        guard !busy else { return }
+        ClapCache.clear(for: media.map { $0.url })
+        cacheBytes = 0
+        status = "Sync cache deleted. The next Sync reads every file again."
     }
 
     func cancel() {
@@ -238,7 +254,7 @@ final class AppState: ObservableObject {
         let need = items.filter { signals[$0.id] == nil }
         var have: [UUID: [Float]] = [:]
         for m in items { if let s = signals[m.id] { have[m.id] = s } }
-        let thr = threshold, drift = measureDrift
+        let thr = threshold, drift = measureDrift, cacheOn = useCache
         let flag = cancelFlag
         let t0 = Date()
         status = need.isEmpty ? "Matching waveforms…" : "Reading audio (0 of \(need.count))…"
@@ -246,14 +262,14 @@ final class AppState: ObservableObject {
         work = Task {
             // 1. decode what we don't have yet (4 at a time, off the main thread)
             var failed: [UUID: String] = [:]
-            var done = 0
+            var done = 0, fromCache = 0
             await withTaskGroup(of: (UUID, Analysis?, String?).self) { group in
                 var next = 0
                 func launch() {
                     guard next < need.count, !flag.isSet else { return }
                     let m = need[next]; next += 1
                     group.addTask {
-                        do { return (m.id, try await MediaIO.analyse(m), nil) }
+                        do { return (m.id, try await MediaIO.analyse(m, useCache: cacheOn), nil) }
                         catch { return (m.id, nil, error.localizedDescription) }
                     }
                 }
@@ -261,10 +277,12 @@ final class AppState: ObservableObject {
                 while let res = await group.next() {
                     let (id, an, err) = res
                     done += 1
-                    if let an = an { have[id] = an.signal; signals[id] = an.signal; envelopes[id] = an.envelope }
-                    else { failed[id] = err ?? "unreadable" }
+                    if let an = an {
+                        have[id] = an.signal; signals[id] = an.signal; envelopes[id] = an.envelope
+                        if an.fromCache { fromCache += 1 }
+                    } else { failed[id] = err ?? "unreadable" }
                     progress = need.isEmpty ? 0.3 : 0.3 * Double(done) / Double(need.count)
-                    status = "Reading audio (\(done) of \(need.count))…"
+                    status = "Reading audio (\(done) of \(need.count)\(fromCache > 0 ? ", \(fromCache) from cache" : ""))…"
                     launch()
                 }
             }
@@ -274,26 +292,42 @@ final class AppState: ObservableObject {
             status = "Matching waveforms…"
             let sigs = items.map { have[$0.id] ?? [] }
             let isRec = items.map { $0.kind == .audio }
+            let urls = items.map { $0.url }
             let throttle = ProgressThrottle { p in Task { @MainActor in AppState.shared.progress = 0.3 + 0.7 * p } }
-            let (edges, groups, loners) = await Task.detached(priority: .userInitiated) { () -> ([SyncEdge], [SyncGroup], [Int]) in
+            let (edges, groups, loners, rejected) = await Task.detached(priority: .userInitiated) { () -> ([SyncEdge], [SyncGroup], [Int], [SyncEngine.Rejection]) in
                 let eng = SyncEngine(sampleRate: MediaIO.analysisRate)
                 eng.threshold = thr
                 eng.measureDrift = drift
-                let edges = eng.matchAll(sigs, isRecorder: isRec, progress: { p, _ in throttle.report(p) }, cancelled: { flag.isSet })
-                let (g, l) = SyncEngine.buildGroups(count: sigs.count, edges: edges,
-                                                    durations: items.map { $0.duration }, isRecorder: isRec)
-                return (edges, g, l)
+                var keys: [String?] = urls.map { _ in nil }
+                var cache: PairCache? = nil
+                if cacheOn {
+                    keys = urls.map { ClapCache.fileKey($0) }
+                    let reg = zip(keys, urls).compactMap { k, u in k.map { (key: $0, url: u) } }
+                    PairCache.shared.register(reg)
+                    cache = PairCache.shared
+                }
+                let edges = eng.matchAll(sigs, isRecorder: isRec, keys: keys, cache: cache,
+                                         progress: { p, _ in throttle.report(p) }, cancelled: { flag.isSet })
+                cache?.save()
+                let facts = items.map { m in
+                    SyncEngine.ClipFacts(duration: m.duration, isRecorder: m.kind == .audio, camera: m.camera,
+                                         recorded: m.metadataDate?.timeIntervalSince1970)
+                }
+                let (g, l, rej) = SyncEngine.buildGroups(count: sigs.count, edges: edges, facts: facts)
+                return (edges, g, l, rej)
             }.value
             _ = edges
             if flag.isSet { finishCancelled(); return }
 
             var r = makeResult(items: items, groups: groups, loners: loners)
+            r.rejected = rejected.map { "\(items[$0.edge.i].name) ↔ \(items[$0.edge.j].name): \($0.reason)" }
             for (id, why) in failed { r.unreadable[id] = why }
             r.elapsed = Date().timeIntervalSince(t0)
             result = r
             progress = 1
             busy = false
             status = summaryLine()
+            refreshCacheSize()
             if r.groups.isEmpty {
                 alertMessage = "No matches found. Check that the clips were recorded at the same time and have audible sound, or lower the match sensitivity threshold in Options."
             }

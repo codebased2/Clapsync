@@ -49,6 +49,12 @@ A peak is only trusted if it stands far above everything else. Clapsync measures
 
 At least 2 seconds of overlap are required.
 
+### Ambiguous matches
+
+If the best offset has a rival more than a second away that is at least 70% as strong (the same song played
+twice, a repeated announcement), the confidence is cut sharply. Above 90% the match is discarded. A match
+that could be in two places is never trusted.
+
 ### Long takes and clock drift
 
 Two devices never run at exactly the same speed. Over a 30-minute take, 30 parts per million adds up to 54 ms,
@@ -64,10 +70,11 @@ warning.
 Comparing every file with every other file grows fast (100 files = 4,950 pairs), so Clapsync is selective:
 
 1. every **recorder** (audio-only file) is compared with **everything**;
-2. **cameras** are compared with each other **only when they aren't already connected** through a recorder
-   or another camera.
+2. **cameras** are compared with each other too, so a camera that never overlaps the recorder still syncs
+   through another camera.
 
-So a camera that never overlaps the recorder still syncs if it overlaps another camera that does. The
+All pairs are compared, because a wrong match can't be ruled out until grouping (below); results are kept
+in the [sync cache](user-guide.md#the-sync-cache-clapsynctemp), so this only costs time once. The
 recorder's transform is computed once per size and reused, and comparisons run on all CPU cores, limited so
 memory stays under about 1.6 GB.
 
@@ -76,13 +83,20 @@ memory stays under about 1.6 GB.
 Every accepted match is a link between two clips with an offset and a confidence. Clips connected by links
 form a **sync group**.
 
-Within each group:
+Links are used **strongest first** (a maximum spanning forest, Kruskal-style). Before a link joins two sets
+of clips, the combined placement is checked against what is physically possible:
+
+| Check | Rule |
+|---|---|
+| A camera can't overlap itself | Two clips from the same camera may not overlap by more than 0.5 s (except an exact duplicate, such as a `.MOV` and its `.mp4` copy). |
+| Camera clock | For the same camera, recording times from file metadata must agree with the sync placement within 5 minutes. |
+| Different days | Clips recorded within 30 days of each other (by metadata) may not be placed more than 13 hours away from what their clocks say. That catches day mix-ups but still allows a camera set to the wrong time zone, or a camera whose clock was never set. |
+
+A link that fails is refused and listed with its reason. Then:
 
 - the **longest recorder** (or the longest clip, if there's no recorder) is the anchor at time 0;
-- everything else is placed by following the **most confident links first** (a maximum spanning tree), so one
-  weak match can't push a clip off when a strong path exists;
-- links not used for placement are checked: if one disagrees by more than 100 ms, the group gets a
-  consistency warning.
+- links not used for placement are checked: off by 0.1–2 s gives a consistency warning; off by more means
+  a wrong match (usually repeated music) and it's listed as ignored.
 
 Clips with no accepted match are **unsynced**. They are never guessed.
 
@@ -96,3 +110,16 @@ Clips with no accepted match are **unsynced**. They are never guessed.
 
 The same layout is shown in the window and written to the XML, so what you see is what Premiere gets. See
 [Premiere XML details](premiere-xml.md) for the export.
+
+## 7. The sync cache
+
+Analysis audio is saved per clip as a `.clap` file in a `ClapsyncTemp` folder beside it, and match results
+as `matches.json`.
+
+`.clap` layout (little-endian): `"CLAP"`, version, a 16-character key from the clip's name, size and
+modification time, sample rate (4000), sample count, scale, envelope length, then the 4 kHz signal as 16-bit
+integers and the waveform envelope as bytes. A clip whose key no longer matches is re-read.
+
+`matches.json` maps each pair of clip keys to its offset, confidence, overlap and drift, and whether every
+search was tried. A cached "no match" is only reused if the search was complete, so lowering *Match
+strictness* re-examines pairs that could now pass.

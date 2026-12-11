@@ -37,7 +37,9 @@ struct ContentView: View {
                     .disabled(state.busy)
                 Button { showOptions.toggle() } label: { Label("Options", systemImage: "slider.horizontal.3") }
                     .help("Sync options")
-                    .popover(isPresented: $showOptions, arrowEdge: .bottom) { OptionsPanel().padding(16).frame(width: 340) }
+                    .popover(isPresented: $showOptions, arrowEdge: .bottom) {
+                        OptionsPanel().padding(16).frame(width: 360).onAppear { state.refreshCacheSize() }
+                    }
                 Button { state.sync() } label: { Label("Sync", systemImage: "waveform.path") }
                     .help("Sync by audio waveform (⌘R)")
                     .disabled(state.busy || state.media.count < 2)
@@ -280,12 +282,21 @@ struct Warnings: View {
     let result: SyncResult
     var body: some View {
         let all = result.groups.flatMap { g in g.warnings.map { "Group \(g.index): \($0)" } }
-        if !all.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(all, id: \.self) { w in
-                    Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                        .frame(maxWidth: 900, alignment: .leading)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(all, id: \.self) { w in
+                Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    .frame(maxWidth: 900, alignment: .leading)
+            }
+            if !result.rejected.isEmpty {
+                DisclosureGroup("\(result.rejected.count) sound match\(result.rejected.count == 1 ? "" : "es") ignored because they were impossible (camera overlapping itself, or recording times that don't fit)") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(result.rejected.prefix(200).enumerated()), id: \.offset) { pair in
+                            Text(pair.element).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: 900, alignment: .leading)
                 }
+                .font(.caption)
             }
         }
     }
@@ -461,6 +472,17 @@ struct OptionsPanel: View {
                 Text("Lower finds matches in noisy or very short clips but risks wrong matches. Unrelated audio scores about 7–9; real matches usually 20+. Default 14.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            Divider()
+            Toggle("Keep a sync cache next to the media", isOn: $state.useCache)
+            Text("Saves each clip's analysis in a ClapsyncTemp folder beside it, so syncing again (or after adding clips) skips files that were already read and pairs already compared. About 28 MB per hour of media.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("Cache for this shoot: \(ByteCountFormatter.string(fromByteCount: state.cacheBytes, countStyle: .file))")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Delete Cache") { state.clearCache() }.controlSize(.small).disabled(state.busy || state.cacheBytes == 0)
+            }
+            Divider()
             Toggle("Measure clock drift", isOn: $state.measureDrift)
             Text("Warns when a camera's clock runs fast or slow by more than a frame over a long take.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

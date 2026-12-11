@@ -231,7 +231,16 @@ final class SyncEngine {
         guard cnt >= 100 else { return nil }
         let mean = s / Double(cnt)
         let sd = max(1e-12, (s2 / Double(cnt) - mean * mean).squareRoot())
-        let psr = (Double(best) - mean) / sd
+        var psr = (Double(best) - mean) / sd
+        // ambiguity: the best peak more than 1 s away. Repeated music or a PA can match the wrong moment,
+        // so a near-equal second peak makes the match untrustworthy.
+        let away = Int(1.0 * sr)
+        var second: Float = 0
+        for lag in lagMin...lagMax where abs(lag - bestLag) > away {
+            let v = val(lag); if v > second { second = v }
+        }
+        let ratio = best > 0 ? Double(second / best) : 1
+        if ratio > 0.7 { psr *= max(0, (1 - ratio) / 0.3) }
         var frac = 0.0
         if bestLag > -(ly - 1), bestLag < lx - 1 {
             let y0 = Double(val(bestLag - 1)), y1 = Double(best), y2 = Double(val(bestLag + 1))
@@ -284,7 +293,8 @@ final class SyncEngine {
 
     /// Matches all signals. Recorders (audio-only files) are compared with everything; cameras are compared
     /// with each other only when they are not already connected through a recorder or another camera.
-    func matchAll(_ sig: [[Float]], isRecorder: [Bool],
+    func matchAll(_ sig: [[Float]], isRecorder: [Bool], keys: [String?]? = nil,
+                  cache: PairCache? = nil,
                   progress: @escaping (Double, String) -> Void,
                   cancelled: @escaping () -> Bool) -> [SyncEdge] {
         let N = sig.count
@@ -305,13 +315,30 @@ final class SyncEngine {
             if cancelled() { break }
             let anchorIsRec = ai < recs.count
             var cands = usable.filter { $0 != a && !done.contains(min(a, $0) * N + max(a, $0)) }
-            if !anchorIsRec {
-                let before = cands.count
-                cands = cands.filter { find($0) != find(a) }
-                evaluated += before - cands.count
-                for c in usable where c != a { done.insert(min(a, c) * N + max(a, c)) }
-            }
+            _ = anchorIsRec
             for c in cands { done.insert(min(a, c) * N + max(a, c)) }
+            // answer from the match cache where possible
+            if let cache = cache, let keys = keys, let ka = keys[a] {
+                var still: [Int] = []
+                for c in cands {
+                    guard let kc = keys[c], let ce = cache.get(ka, kc), ce.psr >= threshold || ce.complete else {
+                        still.append(c); continue
+                    }
+                    evaluated += 1
+                    guard ce.psr >= threshold else { continue }
+                    var e = SyncEdge(i: a, j: c, offset: ce.lag, confidence: ce.psr, overlap: ce.overlap,
+                                     driftPPM: ce.driftPPM, driftMs: ce.driftMs)
+                    if measureDrift && e.driftPPM == nil {
+                        estimateDrift(&e, sig[a], sig[c])
+                        var upd = ce; upd.driftPPM = e.driftPPM; upd.driftMs = e.driftMs
+                        if e.driftPPM != nil { cache.put(ka, kc, upd) }
+                    }
+                    edges.append(e)
+                    unite(a, c)
+                }
+                progress(Double(evaluated) / Double(totalPairs), "Matching")
+                cands = still
+            }
             // group candidates by FFT size
             var byN: [Int: [Int]] = [:]
             for c in cands { byN[nextPow2(sig[a].count + sig[c].count - 1), default: []].append(c) }
@@ -330,13 +357,23 @@ final class SyncEngine {
                         rlock.unlock()
                         if k >= list.count || cancelled() { break }
                         let c = list[k]
-                        guard let m = self.match(X: X, x: sig[a], y: sig[c]), m.psr >= threshold else {
+                        let (found, complete) = self.match(X: X, x: sig[a], y: sig[c])
+                        let ka = keys?[a] ?? nil, kc = keys?[c] ?? nil
+                        guard let m = found, m.psr >= threshold else {
+                            if let cache = cache, let ka = ka, let kc = kc {
+                                cache.put(ka, kc, PairCache.Entry(lag: found?.lag ?? 0, psr: found?.psr ?? 0,
+                                                                  overlap: found?.overlap ?? 0, complete: complete))
+                            }
                             rlock.lock(); evaluated += 1; rlock.unlock()
                             progress(Double(evaluated) / Double(totalPairs), "Matching")
                             continue
                         }
                         var e = SyncEdge(i: a, j: c, offset: m.lag, confidence: m.psr, overlap: m.overlap)
                         if measureDrift { estimateDrift(&e, sig[a], sig[c]) }
+                        if let cache = cache, let ka = ka, let kc = kc {
+                            cache.put(ka, kc, PairCache.Entry(lag: m.lag, psr: m.psr, overlap: m.overlap, complete: complete,
+                                                              driftPPM: e.driftPPM, driftMs: e.driftMs))
+                        }
                         rlock.lock(); results[k] = e; evaluated += 1; rlock.unlock()
                         progress(Double(evaluated) / Double(totalPairs), "Matching")
                     }
@@ -352,79 +389,118 @@ final class SyncEngine {
     }
 
     /// Whole-clip match; for long clips that fail (clock drift smears the peak) retry with 90 s chunks.
-    func match(X: Spectrum, x: [Float], y: [Float]) -> Match? {
+    /// `complete` is true when every search was tried, so the result is valid for any threshold.
+    func match(X: Spectrum, x: [Float], y: [Float]) -> (Match?, complete: Bool) {
         let whole = y.withUnsafeBufferPointer { correlate(X: X, lx: x.count, y: $0, minOverlap: minOverlap) }
-        if let w = whole, w.psr >= threshold { return w }
+        if let w = whole, w.psr >= threshold { return (w, false) }
         let chunk = Int(90 * sr)
-        guard y.count > Int(150 * sr) else { return whole }
+        guard y.count > Int(150 * sr) else { return (whole, true) }
         var best = whole
         let starts = [0, (y.count - chunk) / 2, y.count - chunk]
         for st in starts {
             var part = Array(y[st..<(st + chunk)])
             condition(&part, sampleRate: sr, taper: 0.25)
             guard let m = part.withUnsafeBufferPointer({ correlate(X: X, lx: x.count, y: $0, minOverlap: minOverlap) }) else { continue }
-            let adj = Match(lag: m.lag - Double(st) / sr, psr: m.psr,
-                            overlap: Double(min(x.count, Int((m.lag - Double(st) / sr) * sr) + y.count) - max(0, Int((m.lag - Double(st) / sr) * sr))) / sr)
+            let lag = m.lag - Double(st) / sr
+            let lagS = Int(lag * sr)
+            let adj = Match(lag: lag, psr: m.psr,
+                            overlap: Double(min(x.count, lagS + y.count) - max(0, lagS)) / sr)
             if best == nil || adj.psr > best!.psr { best = adj }
-            if adj.psr >= threshold { break }
+            if adj.psr >= threshold { return (best, false) }
         }
-        return best
+        return (best, true)
     }
 
     // MARK: grouping
 
-    static func buildGroups(count N: Int, edges: [SyncEdge], durations: [Double], isRecorder: [Bool],
-                            tolerance: Double = 0.1) -> (groups: [SyncGroup], unsynced: [Int]) {
-        var adj = [[Int]](repeating: [], count: N)   // edge indices
-        for (k, e) in edges.enumerated() { adj[e.i].append(k); adj[e.j].append(k) }
-        var seen = Set<Int>()
+    /// Facts about each clip used to reject impossible placements.
+    struct ClipFacts {
+        var duration: Double
+        var isRecorder: Bool
+        var camera: String          // clips with the same camera can't overlap in time
+        var recorded: Double?       // recording start from file metadata (epoch seconds), if known
+    }
+
+    struct Rejection { var edge: SyncEdge; var reason: String }
+
+    /// Groups clips into sync groups. Matches are used strongest first; a match is refused if it would
+    /// make two clips from the same camera overlap, or contradict the clips' recording times
+    /// (same camera: more than 5 minutes; different cameras recorded within 30 days: more than 13 hours,
+    /// which still allows a camera set to the wrong time zone).
+    static func buildGroups(count N: Int, edges: [SyncEdge], facts: [ClipFacts],
+                            tolerance: Double = 0.1) -> (groups: [SyncGroup], unsynced: [Int], rejected: [Rejection]) {
+        var cluster = Array(0..<N)                    // cluster id of each clip
+        var members: [Int: [Int]] = [:]
+        for i in 0..<N { members[i] = [i] }
+        var pos = [Double](repeating: 0, count: N)    // position within its cluster
+        var treeIdx: [Int: [Int]] = [:]               // cluster -> edge indices used
+        var rejected: [Rejection] = []
+
+        func conflict(_ a: Int, _ pa: Double, _ b: Int, _ pb: Double) -> String? {
+            let fa = facts[a], fb = facts[b]
+            let sameCam = fa.camera == fb.camera && fa.isRecorder == fb.isRecorder
+            if sameCam {
+                let ov = min(pa + fa.duration, pb + fb.duration) - max(pa, pb)
+                let duplicate = abs(pa - pb) < 0.5 && abs(fa.duration - fb.duration) < max(1, 0.02 * fa.duration)
+                if ov > 0.5 && !duplicate { return "two \(fa.camera) clips would overlap" }
+            }
+            if let ra = fa.recorded, let rb = fb.recorded {
+                let clockGap = abs((ra - pa) - (rb - pb))     // disagreement between sync and recording times
+                if sameCam && clockGap > 300 { return "\(fa.camera) recording times disagree by \(Int(clockGap / 60)) min" }
+                if !sameCam && abs(ra - rb) < 30 * 86400 && clockGap > 13 * 3600 {
+                    return "recording times are \(Int(clockGap / 3600)) hours apart"
+                }
+            }
+            return nil
+        }
+
+        let order = edges.indices.sorted { edges[$0].confidence > edges[$1].confidence }
+        var sameCluster: [Int] = []
+        for k in order {
+            let e = edges[k]
+            let ci = cluster[e.i], cj = cluster[e.j]
+            if ci == cj { sameCluster.append(k); continue }
+            let shift = pos[e.i] + e.offset - pos[e.j]     // move cluster cj by this
+            var why: String? = nil
+            outer: for a in members[ci]! {
+                for b in members[cj]! {
+                    if let w = conflict(a, pos[a], b, pos[b] + shift) { why = w; break outer }
+                }
+            }
+            if let w = why { rejected.append(Rejection(edge: e, reason: w)); continue }
+            // merge the smaller cluster into the larger one
+            let (keep, drop, d) = members[ci]!.count >= members[cj]!.count ? (ci, cj, shift) : (cj, ci, -shift)
+            for m in members[drop]! { pos[m] += d; cluster[m] = keep }
+            members[keep]! += members[drop]!
+            members[drop] = nil
+            treeIdx[keep, default: []] += (treeIdx[drop] ?? []) + [k]
+            treeIdx[drop] = nil
+        }
+
         var groups: [SyncGroup] = []
         var loners: [Int] = []
-        for s in 0..<N where !seen.contains(s) {
-            var comp = [s]; seen.insert(s)
-            var stack = [s]
-            while let u = stack.popLast() {
-                for k in adj[u] {
-                    let v = edges[k].i == u ? edges[k].j : edges[k].i
-                    if !seen.contains(v) { seen.insert(v); comp.append(v); stack.append(v) }
-                }
-            }
-            if comp.count == 1 { loners.append(s); continue }
-            let root = comp.max { (isRecorder[$0] ? 1 : 0, durations[$0]) < (isRecorder[$1] ? 1 : 0, durations[$1]) }!
-            var pos: [Int: Double] = [root: 0]
-            var tree: [Int] = []
-            // Prim's maximum spanning tree on confidence
-            while pos.count < comp.count {
-                var bestK = -1, bestC = -Double.infinity
-                for u in pos.keys {
-                    for k in adj[u] {
-                        let e = edges[k]
-                        let v = e.i == u ? e.j : e.i
-                        if pos[v] == nil, e.confidence > bestC { bestC = e.confidence; bestK = k }
-                    }
-                }
-                if bestK < 0 { break }
-                let e = edges[bestK]
-                if let pi = pos[e.i] { pos[e.j] = pi + e.offset } else { pos[e.i] = pos[e.j]! - e.offset }
-                tree.append(bestK)
-            }
+        for (cid, mem) in members {
+            if mem.count == 1 { loners.append(mem[0]); continue }
+            let root = mem.max { (facts[$0].isRecorder ? 1 : 0, facts[$0].duration) < (facts[$1].isRecorder ? 1 : 0, facts[$1].duration) }!
+            var position: [Int: Double] = [:]
+            for m in mem { position[m] = pos[m] - pos[root] }
             var conflicts: [(Int, Int, Double)] = []
-            let treeSet = Set(tree)
-            var checked = Set<Int>()
-            for u in comp {
-                for k in adj[u] where !treeSet.contains(k) && !checked.contains(k) {
-                    checked.insert(k)
-                    let e = edges[k]
-                    guard let pi = pos[e.i], let pj = pos[e.j] else { continue }
-                    let gap = abs((pj - pi) - e.offset)
-                    if gap > tolerance { conflicts.append((e.i, e.j, gap)) }
+            for k in sameCluster where cluster[edges[k].i] == cid {
+                let e = edges[k]
+                let gap = abs((position[e.j]! - position[e.i]!) - e.offset)
+                if gap > 2 {
+                    rejected.append(Rejection(edge: e, reason: "matched the same sound at another moment (\(Int(gap)) s off), probably repeated music"))
+                } else if gap > tolerance {
+                    conflicts.append((e.i, e.j, gap))
                 }
             }
-            let members = comp.sorted { pos[$0]! < pos[$1]! }
-            groups.append(SyncGroup(members: members, root: root, position: pos, tree: tree.map { edges[$0] }, conflicts: conflicts))
+            let sorted = mem.sorted { position[$0]! < position[$1]! }
+            groups.append(SyncGroup(members: sorted, root: root, position: position,
+                                    tree: (treeIdx[cid] ?? []).map { edges[$0] }, conflicts: conflicts))
         }
-        groups.sort { ($0.members.count, $0.members.first ?? 0) > ($1.members.count, $1.members.first ?? 0) }
-        return (groups, loners)
+        loners.sort()
+        groups.sort { ($0.members.count, -($0.members.first ?? 0)) > ($1.members.count, -($1.members.first ?? 0)) }
+        return (groups, loners, rejected)
     }
 }
 

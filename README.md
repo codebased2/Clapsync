@@ -75,8 +75,19 @@ at different times. That is the job Clapsync is built for.
 - Consistency check: if two clips match each other differently from how the group placed them, the group is
   flagged.
 - Groups (separate scenes or takes) are ordered by recording time from the file metadata.
+- **Rejects impossible matches**, the classic multicam-show failure. Live music or a PA often plays the
+  same sound more than once, so audio alone can match the wrong moment. Clapsync refuses a match if it would:
+  make one camera overlap itself; contradict that camera's recording times by more than 5 minutes; or put
+  clips recorded on different days together (more than 13 hours apart by their file metadata). A match whose
+  audio fits two different moments almost equally well is treated as ambiguous and ignored. Every refused
+  match is listed, with the reason.
 - A match-strictness slider for noisy or very short clips (default 14; unrelated audio scores about 7–9).
 - Clips that match nothing are never guessed: they go to the end of their camera's track, marked as unsynced.
+- **Sync cache, like PluralEyes' sync files.** Each media folder gets a `ClapsyncTemp` folder with a small
+  `.clap` analysis file per clip (about 28 MB per hour of media) and the saved match results. Syncing again,
+  after a crash or after adding one more clip, skips everything already done; a re-sync of an unchanged
+  shoot is close to instant. The cache moves with the footage, ignores clips that changed, falls back to
+  `~/Library/Caches/Clapsync` on read-only cards, and can be deleted from Options.
 - Uses every CPU core; reads four files at once; can be cancelled at any time (⌘.).
 
 **Seeing the result**
@@ -149,10 +160,14 @@ Known gaps, so nothing surprises you:
 - **Mixed frame rates** are placed correctly in time but not conformed.
 - **Source timecode isn't carried into the XML.** Clips are placed by sync position, and Premiere still reads
   each file's real timecode.
-- No saving of a Clapsync session, and no manual nudging of clips in the app yet.
+- No saving of a Clapsync session (the sync cache makes re-syncing fast instead), and no manual nudging of
+  clips in the app yet.
+- The recording-time safeguards rely on file metadata. If a camera writes no recording date, only the
+  "camera can't overlap itself" check protects its clips.
 - The match-strictness default was tuned on test material. Check the result on your first real shoot.
 - macOS only.
 
 ## Privacy
 
-Clapsync never connects to the internet. It only reads your media files and writes the XML you save.
+Clapsync never connects to the internet. It reads your media files and writes only two things: the XML you
+save, and its `ClapsyncTemp` cache folders beside the footage (safe to delete at any time).
