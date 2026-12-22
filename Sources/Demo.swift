@@ -19,7 +19,13 @@ enum Demo {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         await pause(1.5)
         NSApp.activate(ignoringOtherApps: true)
-        guard let win = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { exit(3) }
+        var found: NSWindow? = nil
+        for _ in 0..<60 {
+            found = NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+            if found != nil { break }
+            await pause(0.5)
+        }
+        guard let win = found else { exit(3) }
         win.setFrame(NSRect(x: 60, y: 120, width: 1120, height: 500), display: true)
         await pause(0.5)
 
