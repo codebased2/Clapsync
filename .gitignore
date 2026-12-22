@@ -6,3 +6,5 @@ Sample Shoot/
 *.f32
 ClapsyncTemp/
 __pycache__/
+demo/
+Demo Shoot/

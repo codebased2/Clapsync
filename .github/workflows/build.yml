@@ -2,32 +2,46 @@ name: Build
 on: [push, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  shoot:
+    name: Make a shoot with known positions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg python3-numpy
+          python3 tools/make_demo_shoot.py "Demo Shoot"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-shoot
+          path: Demo Shoot
   mac:
+    needs: shoot
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-14]
+        os: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Compile the app
         run: ./build.sh
-      - name: Tools for the test shoot
-        run: |
-          brew install ffmpeg
-          python3 -m pip install --break-system-packages numpy
-      - name: Make a shoot with known positions
-        run: python3 tools/make_demo_shoot.py "$RUNNER_TEMP/Demo Shoot"
+      - uses: actions/download-artifact@v4
+        with:
+          name: demo-shoot
+          path: Demo Shoot
       - name: Sync it with the real app
         run: |
-          CLAPSYNC_DEMO="$RUNNER_TEMP/Demo Shoot" CLAPSYNC_OUT="$PWD/demo" ./Clapsync.app/Contents/MacOS/Clapsync &
+          CLAPSYNC_DEMO="$PWD/Demo Shoot" CLAPSYNC_OUT="$PWD/demo" ./Clapsync.app/Contents/MacOS/Clapsync &
           pid=$!
-          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          for i in $(seq 1 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
           kill $pid 2>/dev/null || true
-          ls demo | head -5; ls demo | wc -l
-          python3 tools/check_demo.py "$RUNNER_TEMP/Demo Shoot/truth.json" demo/result.json
+          ls demo | tail -4; ls demo | wc -l
+          python3 tools/check_demo.py "Demo Shoot/truth.json" demo/result.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
