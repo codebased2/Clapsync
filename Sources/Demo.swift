@@ -1,4 +1,5 @@
-// Self-test used by the automatic build: opens a folder, syncs it, films the window and writes the result.
+// Self-test used by the automatic build: opens a folder, syncs it and writes the result.
+// CLAPSYNC_FILM=1 also films the window.
 //   CLAPSYNC_DEMO=/path/to/shoot CLAPSYNC_OUT=/path/to/output Clapsync.app/Contents/MacOS/Clapsync
 import AppKit
 import Foundation
@@ -24,10 +25,11 @@ enum Demo {
 
         let stop = CancelFlag()
         let id = win.windowNumber
+        let filming = ProcessInfo.processInfo.environment["CLAPSYNC_FILM"] == "1"
         // film the window about ten times a second
         let film = Task.detached {
             var n = 0
-            while !stop.isSet {
+            while filming && !stop.isSet {
                 let t0 = Date()
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

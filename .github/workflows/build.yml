@@ -35,6 +35,8 @@ jobs:
           name: demo-shoot
           path: Demo Shoot
       - name: Sync it with the real app
+        env:
+          CLAPSYNC_FILM: ${{ matrix.os == 'macos-15' && '1' || '0' }}
         run: |
           CLAPSYNC_DEMO="$PWD/Demo Shoot" CLAPSYNC_OUT="$PWD/demo" ./Clapsync.app/Contents/MacOS/Clapsync &
           pid=$!
