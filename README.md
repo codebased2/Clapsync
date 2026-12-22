@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://github.com/codebased2/Clapsync/actions/workflows/build.yml"><img src="https://github.com/codebased2/Clapsync/actions/workflows/build.yml/badge.svg?branch=main" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift / SwiftUI">
   <img src="https://img.shields.io/badge/exports-Premiere%20Pro%20XML-9999FF" alt="Premiere Pro XML">
@@ -12,7 +13,7 @@
 <p align="center"><b>Sync your cameras and audio recorders by their sound, then send a ready-made timeline to Premiere Pro.</b><br>
 A free, native macOS app that does the job PluralEyes used to do.</p>
 
-<p align="center"><img src="docs/media/sync-timeline.gif" width="860" alt="Animation: camera clips scattered across four tracks slide into place beside the recorder's waveform and turn coloured once synced"></p>
+<p align="center"><img src="docs/media/sync-timeline.gif" width="860" alt="The Clapsync window: grey clips on four camera tracks slide into place and take their camera's colour once synced"></p>
 
 ---
 
@@ -30,11 +31,12 @@ Everything runs on your Mac. No account, no internet, no subscription, no plug-i
 
 ## See it work
 
-> The animations below are illustrations of what Clapsync does, drawn to match the app.
+> The film at the top is the real app syncing a small test shoot. The two animations below are drawings that explain
+> what happens inside.
 
 ### 1 · Drop in the shoot, press Sync
 
-Every clip lands on its camera's track at the exact moment it was recorded (the animation at the top). The
+Every clip lands on its camera's track at the exact moment it was recorded (the film at the top). The
 recorder's clean audio sits underneath, and the waveforms line up peak for peak. Export, and Premiere opens
 the same layout: one video track per camera, camera audio as original stereo, recorder tracks below.
 

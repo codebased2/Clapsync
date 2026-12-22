@@ -203,11 +203,11 @@ def draw2(c, f):
     # threshold line
     th = gy + gh - 0.35 * (gh - 8)
     c.set_source_rgba(*ORANGE, 0.7); c.set_dash([4, 4]); c.move_to(L, th); c.line_to(R, th); c.stroke(); c.set_dash([])
-    text(c, "trust threshold", R - 4, th - 5, 10, ORANGE, False, "right")
+    text(c, "worth checking", R - 4, th - 5, 10, ORANGE, False, "right")
     if upto >= TRUTH:
         px, py = XX(TRUTH), gy + 8
         c.arc(px, py, 5, 0, 2 * math.pi); c.set_source_rgb(1, 1, 1); c.fill()
-        text(c, "peak: +2:17.300  ·  confidence 473", px + 10, py + 4, 12, TXT, True)
+        text(c, "+2:17.300  ·  15 of 15 checks agree", px + 10, py + 4, 12, TXT, True)
     if found:
         a = min(1, (f - 75) / 6)
         c.set_source_rgba(1, 1, 1, 0.85 * a); c.rectangle(XX(TRUTH) - 1, 88, 2, 150); c.fill()
