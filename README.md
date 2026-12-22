@@ -153,21 +153,30 @@ at different times. That is the job Clapsync is built for.
 ## Requirements
 
 - A Mac with macOS 13 Ventura or later (Apple Silicon or Intel).
-- Apple's free **Command Line Tools**, to build the app once. macOS offers to install them the first time.
+- Only if you build it yourself: Apple's free **Command Line Tools**. macOS offers to install them the first time.
 - Optional: `brew install ffmpeg` for AVCHD and other formats macOS can't read.
 
 ## Install
 
-There's no signed download yet. You build it on your own Mac, which takes about a minute:
+**[Download Clapsync for Mac](https://github.com/codebased2/Clapsync/releases/latest/download/Clapsync.zip)** (Apple
+Silicon and Intel, macOS 13 or later)
+
+1. Unzip it and drag `Clapsync.app` into Applications.
+2. Double-click it. macOS blocks it the first time, because the app isn't registered with Apple. Close the warning.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Clapsync. You only do
+   this once.
+
+### Or build it yourself
+
+Takes about a minute and avoids the warning:
 
 ```bash
-git clone https://github.com/codebased2/clapsync.git
-cd clapsync
+git clone https://github.com/codebased2/Clapsync.git
+cd Clapsync
 ./build.sh            # or double-click build.command in Finder
 ```
 
-`Clapsync.app` appears in the folder and opens. Drag it to Applications. Because you built it yourself,
-macOS doesn't show an "unidentified developer" warning.
+`Clapsync.app` appears in the folder and opens.
 
 ## Quick start
 

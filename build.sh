@@ -14,10 +14,18 @@ fi
 ARCH="$(uname -m)"
 APP="build/Clapsync.app"
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-echo "Compiling for $ARCH..."
-xcrun swiftc -O -parse-as-library -target "$ARCH-apple-macos13.0" \
-  -framework SwiftUI -framework AppKit -framework AVFoundation -framework CoreMedia -framework Accelerate \
-  Sources/*.swift -o "$APP/Contents/MacOS/Clapsync"
+# UNIVERSAL=1 makes one app for both Apple Silicon and Intel Macs (used for the GitHub download)
+ARCHS="$ARCH"
+[ -n "${UNIVERSAL:-}" ] && ARCHS="arm64 x86_64"
+BINS=()
+for A in $ARCHS; do
+  echo "Compiling for $A..."
+  xcrun swiftc -O -parse-as-library -target "$A-apple-macos13.0" \
+    -framework SwiftUI -framework AppKit -framework AVFoundation -framework CoreMedia -framework Accelerate \
+    Sources/*.swift -o "build/Clapsync-$A"
+  BINS+=("build/Clapsync-$A")
+done
+xcrun lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/Clapsync"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

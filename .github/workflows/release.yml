@@ -1,0 +1,41 @@
+# Push a tag such as v1.1 to build the app for both kinds of Mac and publish it as a download.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for Apple Silicon and Intel
+        run: UNIVERSAL=1 ./build.sh
+      - name: Check the app
+        run: |
+          lipo -archs Clapsync.app/Contents/MacOS/Clapsync | tee archs.txt
+          grep -q arm64 archs.txt && grep -q x86_64 archs.txt
+          codesign --verify --deep --strict Clapsync.app
+          v=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Clapsync.app/Contents/Info.plist)
+          test "v$v" = "$GITHUB_REF_NAME"
+          ditto -c -k --keepParent Clapsync.app Clapsync.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Clapsync syncs multicam video and separate audio by sound, and exports a Premiere Pro timeline.
+
+          **To install:** download `Clapsync.zip`, unzip it and drag Clapsync into Applications. The first time you open it, macOS blocks it because the app isn't registered with Apple. Go to **System Settings → Privacy & Security** and click **Open Anyway**. You only do this once.
+
+          Works on Apple Silicon and Intel Macs with macOS 13 or later.
+
+          **New in 1.1**
+          - New sync engine that checks every match from start to finish
+          - Re-exported clips sync correctly
+          - New look, with one colour per camera
+          - Sync cache, so syncing again is fast
+          NOTES
+          gh release create "$GITHUB_REF_NAME" Clapsync.zip --title "Clapsync ${GITHUB_REF_NAME#v}" --notes-file notes.md
