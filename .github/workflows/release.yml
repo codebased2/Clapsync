@@ -1,4 +1,5 @@
-# Push a tag such as v1.1 to build the app for both kinds of Mac and publish it as a download.
+# Publish a release with a tag such as v1.1 on GitHub (or push the tag): this builds the app for both kinds of Mac
+# and attaches it as Clapsync.zip.
 name: Release
 on:
   push:
@@ -38,4 +39,9 @@ jobs:
           - New look, with one colour per camera
           - Sync cache, so syncing again is fast
           NOTES
-          gh release create "$GITHUB_REF_NAME" Clapsync.zip --title "Clapsync ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" Clapsync.zip --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" Clapsync.zip --title "Clapsync ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

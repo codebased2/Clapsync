@@ -32,7 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compile the app
-        run: ./build.sh
+        run: |
+          UNIVERSAL=1 ./build.sh
+          lipo -archs Clapsync.app/Contents/MacOS/Clapsync
+          lipo Clapsync.app/Contents/MacOS/Clapsync -verify_arch arm64 x86_64
+          codesign --verify --deep --strict Clapsync.app
       - uses: actions/download-artifact@v4
         with:
           name: demo-shoot
