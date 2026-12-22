@@ -25,11 +25,12 @@ Output is also saved to `build.log`.
 Sources/
   ClapsyncApp.swift   app entry point, menus, keyboard shortcuts, Finder "Open With"
   AppState.swift      app logic: adding media, syncing, timeline layout, export
-  Views.swift         SwiftUI interface: sidebar, timeline, options, export windows
-  Engine.swift        sync engine: FFT, GCC-PHAT, confidence, drift, constrained grouping (no UI, portable)
+  Views.swift         SwiftUI interface: timeline, clip list, options, export windows
+  Engine.swift        sync engine: FFT, search, end-to-end check, drift, grouping (no UI, portable)
   Cache.swift         ClapsyncTemp sync cache: .clap analysis files and matches.json
   MediaIO.swift       reading files with AVFoundation; ffmpeg fallback
   Model.swift         media info, frame rates, camera naming from folders and filenames
+  Demo.swift          self-test used by the automatic build
   XMLExport.swift     Premiere / FCP7 XML writer
 Resources/            Info.plist, AppIcon.icns
 Tests/main.swift   command-line test of the engine on raw audio
@@ -71,5 +72,12 @@ swiftc -O Sources/Engine.swift Sources/Cache.swift Tests/main.swift -o enginetes
 ./enginetest raw/*.f32
 ```
 
-Expected output: the three cameras placed at 37.300, 60.000 and ≈120.009 s, drift on IMG_D, and the
+Expected output: the three cameras placed at 37.300, 60.000 and ≈120.005 s, and the
 unrelated clip listed as unsynced.
+
+## Automatic Mac build
+
+Every push is compiled on a Mac by GitHub (`.github/workflows/build.yml`). The built app then opens a test shoot with
+known positions (`tools/make_demo_shoot.py`), syncs it, films its own window and exports the XML. The build fails if a
+clip lands more than 20 ms off, or if the unrelated clip gets synced. The film and the result are attached to the
+run as `demo`.

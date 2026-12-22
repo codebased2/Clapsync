@@ -28,7 +28,8 @@ Any of these work:
 - **File › Add Media…** (⌘O);
 - in Finder, right-click files › **Open With › Clapsync**.
 
-The sidebar lists every file under its camera with a thumbnail and its details:
+The timeline shows every clip on its camera's track, grey and dashed until it's synced. Open the clip list with
+the sidebar button for thumbnails and details:
 
 `23.976 fps · 1920×1080 · stereo · 4:12`
 
@@ -80,18 +81,17 @@ the cache are skipped. The status bar shows how many came from the cache. Good t
   clips that overlap each other, usually one scene or one continuous stretch of recording.
 - **Grey dashed clips** didn't match anything. They sit at the end of their camera's track.
 - Groups are laid out left to right in the order they were recorded, with a 2-second gap between them.
-- **Hover a clip** for its details: start time in its group, which file it was matched to, the confidence
-  score and the measured clock drift.
+- **Hover a clip** for its details: start time in its group, which file it was matched to, how
+  many of the checks agree, and the measured clock drift.
 - Use the zoom slider in the status bar to go from the whole day down to frames.
 
 ### Warnings
 
 Orange warnings below the timeline mean:
 
-- **"… drifts N ms against … over N s"**: the two devices' clocks don't run at exactly the same speed, so sync
-  is exact at the start of the overlap and slips by N ms by the end. Under about one frame (42 ms at 24 fps)
-  you won't see it, which is why only larger drift is reported. For long interviews, re-sync later sections
-  by hand in Premiere, or split the take.
+- **"… drifts N ms against … over N min"**: the two devices' clocks don't run at exactly the same speed. Sync is
+  exact in the middle of the overlap and each end is about half of N off. You only see this when an end is more
+  than a frame out. For long interviews, split the take or re-sync the ends by hand in Premiere.
 - **"… also match each other N ms differently"**: the clips in a group don't all agree, by a small amount
   (0.1–2 s). Usually one weak match. Check that group before cutting.
 
@@ -107,7 +107,6 @@ impossible**, each with its reason:
 | *recording times are N hours apart* | Two clips recorded on different days (by their metadata) matched the same sound, typically the same song played twice. |
 | *matched the same sound at another moment, probably repeated music* | Two clips already placed by stronger matches also matched each other at a different time. |
 
-Matches whose sound fits two different moments almost equally well are treated as ambiguous and never used.
 These checks are why a show with repeated music, or two days of the same event, no longer collapse into one
 group.
 
@@ -115,8 +114,8 @@ group.
 
 | Option | What it does |
 |---|---|
-| **Match strictness** (9–30, default 14) | How sure a match must be before it's accepted. Lower finds matches in very noisy or very short clips, but risks a wrong match. Unrelated audio scores about 7–9; real matches usually 20 or more. Press Sync again after changing it. |
-| **Measure clock drift** | On by default. Turning it off saves a little time on very large shoots. |
+| **Match strictness** (35–80%, default 50%) | How much of the shared sound has to line up. Real matches are usually above 90%, wrong ones below 30%. Lower it only for very noisy clips. |
+| **Measure clock drift** | On by default. Shows drift and warns when it matters. |
 
 ## 5. Export to Premiere Pro
 
@@ -150,7 +149,7 @@ file's full path, with buttons to **Reveal in Finder**, **Copy Path** or **Open 
 
 | Track | Contents |
 |---|---|
-| V1, V2, V3… | one per camera, in the same order as the sidebar |
+| V1, V2, V3… | one per camera, in the same order as the timeline |
 | A1, A2, A3… | each camera's own audio, in the same order |
 | last A tracks | recorders |
 
@@ -168,10 +167,10 @@ Sequence* with **Sync Point: In Points**, or simply cut on the stacked tracks.
 
 | Problem | What to do |
 |---|---|
-| A clip stays unsynced | Does it have audible sound recorded at the same time as another file? Lower **Match strictness** to 11–12 and sync again. Very short clips (a few seconds) are hard; anything over about 5 s of shared sound is usually fine. |
-| A clip lands in the wrong place | Usually music or a PA that repeats. Check the *ignored matches* list, raise **Match strictness** to 18–20 and sync again, or remove the clip. Keeping each day's footage in its own folder (and camera clocks set) lets the recording-time checks do their job. |
+| A clip stays unsynced | Does it have audible sound recorded at the same time as another file? Lower **Match strictness** to 35–40% and sync again. Clips under about 5 seconds are hard. |
+| A clip lands in the wrong place | Usually music or a PA that repeats. Check the *ignored matches* list, raise **Match strictness** to 70% and sync again, or remove the clip. Keeping each day's footage in its own folder (and camera clocks set) lets the recording-time checks do their job. |
 | Re-sync reads every file again | Check **Options › Keep a sync cache** is on and that the footage folder can be written to. |
-| Too many "cameras" | Clapsync names cameras from folders. Put each camera's files in their own folder, or check the sidebar headings to see which folder was used. |
+| Too many "cameras" | Clapsync names cameras from folders. Put each camera's files in their own folder, or check the track names to see which folder was used. |
 | A file is skipped with "no audio track" | The file has no sound. It can't be synced by waveform. |
 | A file is skipped as unsupported | Install ffmpeg (`brew install ffmpeg`) and add it again. Blackmagic RAW and Canon RAW can't be read; sync their proxies instead. |
 | Premiere says media is offline | The XML stores full file paths. If you moved the footage or are importing on another Mac, relink once in Premiere. |

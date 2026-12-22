@@ -5,3 +5,4 @@ build.log
 Sample Shoot/
 *.f32
 ClapsyncTemp/
+__pycache__/

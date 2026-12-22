@@ -41,8 +41,8 @@ the same layout: one video track per camera, camera audio as original stereo, re
 ### 2 · How a match is found
 
 Clapsync slides each camera's sound along the recorder and scores every possible offset. Real overlap shows up
-as one sharp spike far above everything else. That spike gives the offset to the sample, and its height is
-the confidence. A quiet, tinny on-camera mic still matches a clean lav, because only timing counts, not
+as one sharp spike far above everything else. Then it checks that spike from start to finish: every part of the
+overlap has to line up at the same offset, not just one loud moment. A quiet, tinny on-camera mic still matches a clean lav, because only timing counts, not
 loudness or tone.
 
 <p align="center"><img src="docs/media/how-matching.gif" width="760" alt="A camera waveform scanning across a recorder waveform while a match-score graph spikes at the correct offset"></p>
@@ -96,29 +96,24 @@ at different times. That is the job Clapsync is built for.
   `Day1/CamA/DCIM/100CANON/MVI_0001.MOV` belongs to **CamA**.
 - If everything sits in one folder, the filename prefix is used: `A001C003` → A, `IMG_` → IMG, `GX01` → GX,
   `ZOOM0001` → ZOOM.
-- The sidebar groups clips by camera; one camera = one track on the timeline and in Premiere.
+- The clip list groups clips by camera; one camera = one track on the timeline and in Premiere.
 
 **Syncing**
 - Matches every recorder against every clip, and cameras against each other, so a B-camera that never overlaps
   the recorder still syncs through camera A.
-- Sample-accurate matching (band-limited GCC-PHAT cross-correlation, sub-sample peak refinement). Placement is
-  exact to about a millisecond before rounding to frames.
+- **Every match is checked from end to end.** A tall peak isn't enough: windows across the whole overlap are asked
+  separately where they line up, and most must agree. A shared bang, a looped beat or the same song at another
+  moment fails.
+- Placement is accurate to well under a frame.
 - Robust to different microphones, levels, EQ and background noise. A camera's tinny scratch track matches a
   clean lav recording.
-- Rejects false matches caused by steady hum, air conditioning or electrical noise.
-- Long takes with drifting clocks still lock: if a whole-clip match fails, it retries on 90-second sections.
-- **Clock-drift measurement**: warns when a camera runs fast or slow by more than one frame over a take, with
-  the amount in ms.
-- Consistency check: if two clips match each other differently from how the group placed them, the group is
-  flagged.
-- Groups (separate scenes or takes) are ordered by recording time from the file metadata.
-- **Rejects impossible matches**, the classic multicam-show failure. Live music or a PA often plays the
-  same sound more than once, so audio alone can match the wrong moment. Clapsync refuses a match if it would:
-  make one camera overlap itself; contradict that camera's recording times by more than 5 minutes; or put
-  clips recorded on different days together (more than 13 hours apart by their file metadata). A match whose
-  audio fits two different moments almost equally well is treated as ambiguous and ignored. Every refused
-  match is listed, with the reason.
-- A match-strictness slider for noisy or very short clips (default 14; unrelated audio scores about 7–9).
+- Long takes with drifting clocks still lock, and are centred so neither end is far off. You get a **drift warning**
+  when an end is more than a frame out.
+- Groups (separate scenes or takes) are ordered by recording time.
+- **Refuses impossible matches**: one camera overlapping itself, or clips whose recording times don't fit (a
+  different day, or more than 5 minutes out on the same camera). Dates are only trusted on camera originals, so
+  re-exported clips sync normally. Every refused match is listed with its reason.
+- A match-strictness slider for very noisy clips (default 50% agreement).
 - Clips that match nothing are never guessed: they go to the end of their camera's track, marked as unsynced.
 - **Sync cache, like PluralEyes' sync files.** Each media folder gets a `ClapsyncTemp` folder with a small
   `.clap` analysis file per clip (about 28 MB per hour of media) and the saved match results. Syncing again,
@@ -130,9 +125,9 @@ at different times. That is the job Clapsync is built for.
 **Seeing the result**
 - Timeline with one track per camera and recorder, waveforms drawn on every clip, sync-group numbers on the
   ruler, and zoom from the whole day down to single frames.
-- Hover any clip for its start time, which clip it was matched to, the match confidence and the drift.
+- Hover any clip for its start time, which clip it was matched to, how much of the overlap agrees and the drift.
 - Drift and consistency warnings are listed under the timeline.
-- A coloured group badge beside each clip in the sidebar.
+- A coloured group badge beside each clip in the clip list.
 - Right-click a clip to reveal it in Finder or remove it; Delete removes the selection.
 
 **Exporting to Premiere Pro (⌘E)**
@@ -201,9 +196,8 @@ Known gaps, so nothing surprises you:
   each file's real timecode.
 - No saving of a Clapsync session (the sync cache makes re-syncing fast instead), and no manual nudging of
   clips in the app yet.
-- The recording-time safeguards rely on file metadata. If a camera writes no recording date, only the
-  "camera can't overlap itself" check protects its clips.
-- The match-strictness default was tuned on test material. Check the result on your first real shoot.
+- Recording times are only checked on camera originals. Re-exported clips rely on sound alone.
+- The engine was tuned on one real multi-camera show plus made-up tests. Check the result on your first shoot.
 - macOS only.
 
 ## Privacy

@@ -25,62 +25,55 @@ An hour of audio becomes about 14 million numbers, about 55 MB of memory.
 
 ## 3. Finding the offset between two recordings
 
+### Level
+
+Each signal is divided by its own loudness over the last half second. Without this, one door slam in each of
+two unrelated clips can look like a perfect match.
+
+### Search
+
 Clapsync uses **GCC-PHAT** (generalised cross-correlation with phase transform), the method behind microphone
-arrays and acoustic positioning:
+arrays. Both signals are turned into frequencies, every frequency between 100 Hz and 1.8 kHz gets equal
+weight, and the result is a curve with one value per possible offset. Peaks are places where the recordings
+might line up.
 
-1. both signals are transformed into frequencies (FFT, using Apple's Accelerate framework);
-2. their cross-spectrum is **whitened**: every frequency gets equal weight, so loudness, mic colour and EQ stop
-   mattering and only timing is left;
-3. only **100 Hz–1.9 kHz** is kept, which cuts rumble, wind and hiss;
-4. transforming back gives a curve with one value per possible offset. The highest peak is where the
-   recordings line up;
-5. the peak is refined between samples (parabolic fit), for accuracy well under a millisecond.
+One peak proves little: a shared thump, a looped beat or the same song at another moment makes a tall one too.
+So the best **six** offsets go on to the next step. If none survives, files longer than 150 seconds are searched
+again in 90-second pieces, because clock drift blurs the peak of a long take.
 
-### Confidence
+### Check
 
-A peak is only trusted if it stands far above everything else. Clapsync measures the
-**peak-to-sidelobe ratio**: the peak's height above the average of all other offsets, in standard deviations.
+The overlap at each candidate offset is cut into windows of up to 4 seconds, as many as 120 spread from start to
+end. Each window is asked, on its own, where it lines up. Then Clapsync counts how many agree to within 25 ms,
+allowing for a small steady clock drift.
 
-| Score | Meaning |
+| Windows that agree | Meaning |
 |---|---|
-| 7–9 | Typical for audio that doesn't actually overlap |
-| 14 | Default cut-off (*Match strictness*) |
-| 20–1000 | Real matches. Clean speech recorded by two devices usually scores in the hundreds |
+| under 30% | the two clips don't really overlap there |
+| 50% | default cut-off (*Match strictness*) |
+| over 90% | typical real match |
 
-At least 2 seconds of overlap are required.
+On a real four-hour dance show with three cameras, every true match agreed on at least 93% of its windows and the
+best wrong one reached 31%. Overlaps under about 24 seconds have fewer windows, so when there are only 3 to 5 of
+them, all must agree. At least 3 seconds of overlap are needed.
 
-### Ambiguous matches
+### Clock drift
 
-If the best offset has a rival more than a second away that is at least 70% as strong (the same song played
-twice, a repeated announcement), the confidence is cut sharply. Above 90% the match is discarded. A match
-that could be in two places is never trusted.
-
-### Long takes and clock drift
-
-Two devices never run at exactly the same speed. Over a 30-minute take, 30 parts per million adds up to 54 ms,
-which smears the peak. If a whole-clip match fails, Clapsync retries with 90-second pieces from the start,
-middle and end of the clip.
-
-For every accepted match it measures the offset again near the **start** and near the **end** of the overlap.
-The difference is the drift, reported in milliseconds and parts per million. Drift over one frame is shown as a
-warning.
+Two devices never run at exactly the same speed. The slope of the agreeing windows is the drift. The clip is
+placed so the **middle** of the overlap is exact, which halves the error at the ends. You get a warning if an end
+is more than a frame off.
 
 ## 4. Deciding what to compare
 
-Comparing every file with every other file grows fast (100 files = 4,950 pairs), so Clapsync is selective:
-
-1. every **recorder** (audio-only file) is compared with **everything**;
-2. **cameras** are compared with each other too, so a camera that never overlaps the recorder still syncs
-   through another camera.
-
-All pairs are compared, because a wrong match can't be ruled out until grouping (below); results are kept
-in the [sync cache](user-guide.md#the-sync-cache-clapsynctemp), so this only costs time once. The
-recorder's transform is computed once per size and reused, and comparisons run on all CPU cores, limited so
-memory stays under about 1.6 GB.
+- Two clips from the same camera are never compared: a camera can't record two clips at once.
+- Everything else is compared, longest files first.
+- Once two clips are in the same sync group, their relation is known. Later pairs are only checked at the
+  predicted offset, which takes a fraction of the time.
+- Results are kept in the [sync cache](user-guide.md#the-sync-cache-clapsynctemp).
 
 ## 5. Building sync groups
 
-Every accepted match is a link between two clips with an offset and a confidence. Clips connected by links
+Every accepted match is a link between two clips with an offset and the share of windows that agreed. Clips connected by links
 form a **sync group**.
 
 Links are used **strongest first** (a maximum spanning forest, Kruskal-style). Before a link joins two sets
@@ -89,8 +82,12 @@ of clips, the combined placement is checked against what is physically possible:
 | Check | Rule |
 |---|---|
 | A camera can't overlap itself | Two clips from the same camera may not overlap by more than 0.5 s (except an exact duplicate, such as a `.MOV` and its `.mp4` copy). |
-| Camera clock | For the same camera, recording times from file metadata must agree with the sync placement within 5 minutes. |
-| Different days | Clips recorded within 30 days of each other (by metadata) may not be placed more than 13 hours away from what their clocks say. That catches day mix-ups but still allows a camera set to the wrong time zone, or a camera whose clock was never set. |
+| Camera clock | For the same camera, recording times must agree with the sync placement within 5 minutes. Camera originals only. |
+| Different days | Clips recorded within 30 days of each other may not be placed more than 13 hours away from what their clocks say. That catches day mix-ups but still allows a camera set to the wrong time zone, or a camera whose clock was never set. |
+
+Recording times are only used for **camera originals**. An original is finished the moment recording stops, so
+its modified time equals its created time plus its length. A re-exported or converted clip fails that test: its
+date is the day it was exported, and using it would throw out correct matches.
 
 A link that fails is refused and listed with its reason. Then:
 
@@ -120,6 +117,5 @@ as `matches.json`.
 modification time, sample rate (4000), sample count, scale, envelope length, then the 4 kHz signal as 16-bit
 integers and the waveform envelope as bytes. A clip whose key no longer matches is re-read.
 
-`matches.json` maps each pair of clip keys to its offset, confidence, overlap and drift, and whether every
-search was tried. A cached "no match" is only reused if the search was complete, so lowering *Match
-strictness* re-examines pairs that could now pass.
+`matches.json` maps each pair of clip keys to its offset, the windows checked, how many agreed, the overlap and
+the drift. Changing *Match strictness* re-judges the saved results without comparing again.
