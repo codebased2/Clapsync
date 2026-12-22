@@ -35,8 +35,10 @@ jobs:
           name: demo-shoot
           path: Demo Shoot
       - name: Sync it with the real app
+        # the Intel machines have no graphics chip, so windows can't open there: compile only
+        if: matrix.os == 'macos-15'
         env:
-          CLAPSYNC_FILM: ${{ matrix.os == 'macos-15' && '1' || '0' }}
+          CLAPSYNC_FILM: 1
         run: |
           CLAPSYNC_DEMO="$PWD/Demo Shoot" CLAPSYNC_OUT="$PWD/demo" ./Clapsync.app/Contents/MacOS/Clapsync &
           pid=$!
