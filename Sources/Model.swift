@@ -46,7 +46,7 @@ struct MediaInfo: Identifiable, Hashable {
     var audio: [AudioStreamInfo] = []
     var camera = ""                 // track this clip belongs to (from its folder or filename)
     var recordedAt: Date? = nil       // best guess of recording start, for ordering
-    var metadataDate: Date? = nil     // recording start from the file's own metadata only (trusted for checks)
+    var originalDate: Date? = nil     // recording start, only when the file is provably a camera original
     var name: String { url.lastPathComponent }
     var hasAudio: Bool { !audio.isEmpty }
 
@@ -111,5 +111,24 @@ enum CameraNaming {
                 media[k].camera = filePrefix(media[k].name)
             }
         }
+    }
+}
+
+// MARK: - Recording times
+
+enum RecordingClock {
+    /// A camera finishes writing a file the moment it stops recording, so for an original
+    /// (last modified) - (created) = duration. An exported or re-encoded clip fails that test, and its
+    /// date is the day of the export, so it must not be used. Whole half-hour differences are allowed:
+    /// memory cards often store local time.
+    static func originalStart(created: Date, modified: Date, duration: Double) -> Date? {
+        let gap = modified.timeIntervalSince(created)
+        // some cameras stamp the start of the recording, a few the end
+        for (expected, start) in [(duration, created), (0, created.addingTimeInterval(-duration))] {
+            let off = gap - expected
+            let zone = (off / 1800).rounded() * 1800
+            if abs(off - zone) <= 10 && abs(off) <= 14 * 3600 { return start }
+        }
+        return nil
     }
 }

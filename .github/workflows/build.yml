@@ -1,0 +1,33 @@
+name: Build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the app
+        run: ./build.sh
+      - name: Tools for the test shoot
+        run: |
+          brew install ffmpeg
+          python3 -m pip install --break-system-packages numpy
+      - name: Make a shoot with known positions
+        run: python3 tools/make_demo_shoot.py "$RUNNER_TEMP/Demo Shoot"
+      - name: Sync it with the real app
+        run: |
+          CLAPSYNC_DEMO="$RUNNER_TEMP/Demo Shoot" CLAPSYNC_OUT="$PWD/demo" ./Clapsync.app/Contents/MacOS/Clapsync &
+          pid=$!
+          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          kill $pid 2>/dev/null || true
+          ls demo | head -5; ls demo | wc -l
+          python3 tools/check_demo.py "$RUNNER_TEMP/Demo Shoot/truth.json" demo/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: demo
+          path: |
+            demo
+            build.log

@@ -61,7 +61,9 @@ enum MediaIO {
         var m = MediaInfo(url: url, kind: vtracks.isEmpty ? .audio : .video, duration: dur.seconds)
         if let item = try? await asset.load(.creationDate), let d = try? await item.load(.dateValue) {
             m.recordedAt = d
-            m.metadataDate = d
+            if let mod = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+                m.originalDate = RecordingClock.originalStart(created: d, modified: mod, duration: dur.seconds)
+            }
         } else {
             m.recordedAt = fileDate(url, duration: dur.seconds)
         }

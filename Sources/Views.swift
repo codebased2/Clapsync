@@ -2,6 +2,47 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Look
+
+enum Theme {
+    static let back = Color(red: 0.086, green: 0.094, blue: 0.122)
+    static let panel = Color(red: 0.120, green: 0.130, blue: 0.165)
+    static let text = Color(red: 0.92, green: 0.93, blue: 0.95)
+    static let dim = Color(red: 0.58, green: 0.61, blue: 0.68)
+    static let blue = Color(red: 0.25, green: 0.56, blue: 0.98)
+    static let green = Color(red: 0.20, green: 0.68, blue: 0.40)
+    static let orange = Color(red: 0.96, green: 0.55, blue: 0.20)
+    static let loose = Color(red: 0.45, green: 0.47, blue: 0.52)
+    static let cameras: [Color] = [
+        blue, orange,
+        Color(red: 0.62, green: 0.40, blue: 0.95), Color(red: 0.12, green: 0.72, blue: 0.62),
+        Color(red: 0.93, green: 0.33, blue: 0.50), Color(red: 0.80, green: 0.70, blue: 0.15),
+    ]
+}
+
+extension AppState {
+    /// One colour per camera; audio recorders are green.
+    func color(camera: String, kind: MediaKind) -> Color {
+        if kind == .audio { return Theme.green }
+        let cams = cameraOrder.filter { $0.kind == .video }.map { $0.name }
+        return Theme.cameras[(cams.firstIndex(of: camera) ?? 0) % Theme.cameras.count]
+    }
+}
+
+struct FilledButton: ButtonStyle {
+    var color: Color = Theme.blue
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(configuration.isPressed ? 0.7 : 1)))
+            .opacity(isEnabled ? 1 : 0.35)
+    }
+}
+
 // MARK: - Root
 
 struct ContentView: View {
@@ -9,25 +50,28 @@ struct ContentView: View {
     @State private var selection = Set<UUID>()
     @State private var dropTargeted = false
     @State private var showOptions = false
+    @State private var columns = NavigationSplitViewVisibility.detailOnly
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             MediaList(selection: $selection)
-                .navigationSplitViewColumnWidth(min: 290, ideal: 340, max: 480)
+                .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 460)
         } detail: {
             VStack(spacing: 0) {
                 if state.media.isEmpty {
                     DropZone(targeted: dropTargeted)
-                } else if let r = state.result {
-                    TimelineArea(result: r)
                 } else {
-                    ReadyView()
+                    TimelineArea()
                 }
-                Divider()
                 StatusBar()
             }
-            .frame(minWidth: 560)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.panel))
+            .padding(10)
+            .frame(minWidth: 620)
+            .background(Theme.back)
         }
+        .preferredColorScheme(.dark)
+        .tint(Theme.blue)
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { state.handleDrop($0) }
         .onDeleteCommand { state.remove(selection); selection = [] }
         .toolbar {
@@ -40,16 +84,9 @@ struct ContentView: View {
                     .popover(isPresented: $showOptions, arrowEdge: .bottom) {
                         OptionsPanel().padding(16).frame(width: 360).onAppear { state.refreshCacheSize() }
                     }
-                Button { state.sync() } label: { Label("Sync", systemImage: "waveform.path") }
-                    .help("Sync by audio waveform (⌘R)")
-                    .disabled(state.busy || state.media.count < 2)
-                Button { state.showExportSheet = true } label: { Label("Export XML", systemImage: "square.and.arrow.up") }
-                    .help("Export a Premiere Pro XML (⌘E)")
-                    .disabled(state.busy || (state.result?.groups.isEmpty ?? true))
             }
         }
-        .navigationTitle("Clapsync")
-        .navigationSubtitle(state.media.isEmpty ? "" : state.projectName)
+        .navigationTitle(state.media.isEmpty ? "Clapsync" : state.projectName)
         .sheet(isPresented: $state.showExportSheet) { ExportSheet() }
         .sheet(item: $state.exported) { ExportDoneSheet(file: $0) }
         .alert("Clapsync", isPresented: Binding(get: { state.alertMessage != nil }, set: { if !$0 { state.alertMessage = nil } })) {
@@ -58,59 +95,27 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Empty / ready states
+// MARK: - Empty state
 
 struct DropZone: View {
     @EnvironmentObject var state: AppState
     var targeted: Bool
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "waveform.badge.plus")
-                .font(.system(size: 64, weight: .light))
-                .foregroundStyle(targeted ? Color.accentColor : .secondary)
-            Text("Drop your shoot here").font(.title2.weight(.semibold))
-            Text("Camera clips, audio recorder files, or whole card folders.\nClapsync lines them up by their sound and builds a Premiere Pro XML.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Choose Files…") { state.openPanel() }
-                .controlSize(.large)
-                .keyboardShortcut("o")
+        VStack(spacing: 16) {
+            Image(systemName: "waveform")
+                .font(.system(size: 60, weight: .light))
+                .foregroundColor(targeted ? Theme.blue : Theme.dim)
+            Text("Drop your shoot here").font(.system(size: 20, weight: .bold)).foregroundColor(Theme.text)
+            Text("Camera clips, audio recordings or whole card folders")
+                .foregroundColor(Theme.dim)
+            Button("Choose Files…") { state.openPanel() }.buttonStyle(FilledButton())
         }
-        .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.35))
-                .padding(24)
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(targeted ? Theme.blue : Theme.dim.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                .padding(18)
         )
-    }
-}
-
-struct ReadyView: View {
-    @EnvironmentObject var state: AppState
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "waveform.path").font(.system(size: 54, weight: .light)).foregroundStyle(.secondary)
-            Text(state.busy ? "Working…" : "Ready to sync").font(.title2.weight(.semibold))
-            if !state.busy {
-                Text("\(state.media.count) files loaded. Frame rate: \(state.rateSummary)")
-                    .foregroundStyle(.secondary)
-                Button { state.sync() } label: { Label("Sync Now", systemImage: "waveform.path") }
-                    .controlSize(.large)
-                    .keyboardShortcut("r")
-                    .disabled(state.media.count < 2)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-extension AppState {
-    var rateSummary: String {
-        let r = detectedRates
-        if r.isEmpty { return "no video" }
-        return r.map { "\($0.1)× \($0.0.longLabel)" }.joined(separator: ", ")
     }
 }
 
@@ -140,7 +145,7 @@ struct MediaList: View {
         }
         .overlay {
             if state.media.isEmpty {
-                Text("No media yet").foregroundStyle(.tertiary)
+                Text("No media yet").foregroundColor(Theme.dim)
             }
         }
     }
@@ -190,7 +195,7 @@ struct MediaRow: View {
                 Text("\(g)")
                     .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 18, height: 18)
-                    .background(Circle().fill(groupPalette[(g - 1) % groupPalette.count]))
+                    .background(Circle().fill(state.color(camera: m.camera, kind: m.kind)))
                     .help("Synced in group \(g)")
             } else if r.unreadable[m.id] != nil {
                 Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red).help(r.unreadable[m.id] ?? "")
@@ -205,76 +210,114 @@ struct MediaRow: View {
 
 struct TimelineArea: View {
     @EnvironmentObject var state: AppState
-    let result: SyncResult
-    let laneH: CGFloat = 34
-    let labelW: CGFloat = 170
+    let laneH: CGFloat = 52
+    let labelW: CGFloat = 132
 
     var body: some View {
         let lay = state.timeline()
         GeometryReader { geo in
-            let baseW = max(300, geo.size.width - labelW - 30)
-            let width = baseW * CGFloat(pow(300.0, state.zoom))
+            let baseW = max(300, geo.size.width - labelW - 54)
+            let width = baseW * CGFloat(pow(80.0, state.zoom))
             let pps = lay.length > 0 ? width / CGFloat(lay.length) : 1
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 0) {
-                        // track names
-                        VStack(alignment: .leading, spacing: 4) {
-                            Color.clear.frame(height: 22)
-                            ForEach(lay.lanes) { lane in
-                                HStack(spacing: 6) {
-                                    Image(systemName: lane.kind == .video ? "video.fill" : "waveform")
-                                        .foregroundStyle(.secondary).font(.system(size: 11))
-                                    Text(lane.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    Text("\(lane.clips.count)").font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 10)
-                                .frame(width: labelW, height: laneH)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
-                            }
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Color.clear.frame(width: labelW, height: 24)
+                            ForEach(lay.lanes) { lane in LaneLabel(lane: lane).frame(width: labelW, height: laneH) }
                         }
-                        // tracks
                         ScrollView(.horizontal) {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 ZStack(alignment: .topLeading) {
-                                    Ruler(length: lay.length).frame(width: width, height: 22)
-                                    ForEach(result.groups) { g in
+                                    Ruler(length: lay.length).frame(width: width, height: 24)
+                                    ForEach(state.result?.groups ?? []) { g in
                                         if let st = lay.groupStarts[g.index] {
                                             Text("\(g.index)")
-                                                .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                                                .padding(.horizontal, 4).padding(.vertical, 1)
-                                                .background(Capsule().fill(groupPalette[(g.index - 1) % groupPalette.count]))
-                                                .offset(x: CGFloat(st) * pps, y: 9)
+                                                .font(.system(size: 9, weight: .bold)).foregroundColor(Theme.back)
+                                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                                .background(Capsule().fill(Theme.text))
+                                                .offset(x: CGFloat(st) * pps, y: 11)
                                                 .help("Sync group \(g.index): \(g.items.count) clips")
                                         }
                                     }
                                 }
                                 ForEach(lay.lanes) { lane in
-                                    ZStack(alignment: .topLeading) {
-                                        Rectangle().fill(Color.secondary.opacity(0.06)).frame(width: width, height: laneH)
-                                        ForEach(lane.clips) { c in
-                                            if let m = state.info(c.id) {
-                                                ClipBar(m: m, clip: c, item: state.resultItem(c.id), pps: pps)
-                                                    .offset(x: CGFloat(c.start) * pps, y: 2)
-                                            }
-                                        }
-                                    }
-                                    .frame(width: width, height: laneH, alignment: .topLeading)
+                                    LaneTrack(lane: lane, width: width, height: laneH, pps: pps)
                                 }
                             }
-                            .padding(.leading, 8)
-                            .padding(.trailing, 20)
+                            .overlay(alignment: .topLeading) {
+                                if state.matching { ScanLine(width: width).padding(.top, 30) }
+                            }
+                            .padding(.bottom, 10)
                         }
                     }
-                    Warnings(result: result)
-                    if !result.unreadable.isEmpty || (!state.includeUnsynced && !result.unsynced.isEmpty) {
-                        UnsyncedList(ids: result.unsynced, unreadable: result.unreadable)
+                    if let r = state.result {
+                        Warnings(result: r)
+                        if !r.unreadable.isEmpty || (!state.includeUnsynced && !r.unsynced.isEmpty) {
+                            UnsyncedList(ids: r.unsynced, unreadable: r.unreadable)
+                        }
                     }
                 }
-                .padding(16)
+                .padding(18)
             }
         }
+    }
+}
+
+struct LaneLabel: View {
+    let lane: AppState.Lane
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: lane.kind == .video ? "play.fill" : "music.note")
+                .font(.system(size: 10)).foregroundColor(Theme.text)
+            Text(lane.name).font(.system(size: 12.5, weight: .bold)).foregroundColor(Theme.text)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.05)))
+        .help("\(lane.name): \(lane.clips.count) clip\(lane.clips.count == 1 ? "" : "s")")
+    }
+}
+
+struct LaneTrack: View {
+    @EnvironmentObject var state: AppState
+    let lane: AppState.Lane
+    let width: CGFloat
+    let height: CGFloat
+    let pps: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(Color.white.opacity(0.035)).frame(width: width, height: height)
+            ForEach(Array(lane.clips.enumerated()), id: \.element.id) { pair in
+                let c = pair.element
+                if let m = state.info(c.id) {
+                    ClipBar(m: m, clip: c, item: state.resultItem(c.id), pps: pps, height: height - 6)
+                        .offset(x: CGFloat(c.start) * pps, y: 3)
+                        // clips glide from their loose position to the synced one, one after another
+                        .animation(.spring(response: 0.65, dampingFraction: 0.82).delay(Double(min(pair.offset, 12)) * 0.07), value: c)
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+    }
+}
+
+/// Soft blue sweep while waveforms are being compared.
+struct ScanLine: View {
+    let width: CGFloat
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let phase = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            LinearGradient(colors: [Theme.blue.opacity(0), Theme.blue.opacity(0.28)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 90)
+                .offset(x: CGFloat(phase) * width - 90)
+        }
+        .frame(width: width, alignment: .leading)
+        .clipped()
+        .allowsHitTesting(false)
     }
 }
 
@@ -288,7 +331,7 @@ struct Warnings: View {
                     .frame(maxWidth: 900, alignment: .leading)
             }
             if !result.rejected.isEmpty {
-                DisclosureGroup("\(result.rejected.count) sound match\(result.rejected.count == 1 ? "" : "es") ignored because they were impossible (camera overlapping itself, or recording times that don't fit)") {
+                DisclosureGroup("\(result.rejected.count) sound match\(result.rejected.count == 1 ? "" : "es") ignored (they would overlap a camera with itself, or don't fit the recording times)") {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(result.rejected.prefix(200).enumerated()), id: \.offset) { pair in
                             Text(pair.element).font(.caption).foregroundStyle(.secondary)
@@ -340,28 +383,32 @@ struct ClipBar: View {
     let clip: AppState.LaneClip
     let item: SyncResult.Item?
     let pps: CGFloat
+    let height: CGFloat
 
     var body: some View {
         let w = max(4, CGFloat(m.duration) * pps)
-        let tint: Color = clip.group.map { groupPalette[($0 - 1) % groupPalette.count] } ?? .gray
-        ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 4).fill(tint.opacity(clip.group == nil ? 0.10 : 0.22))
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(tint.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: clip.group == nil ? [4, 3] : []))
-            Waveform(env: state.envelopes[m.id] ?? []).fill(tint.opacity(0.6)).padding(.vertical, 3)
-            if w > 60 {
+        let synced = clip.group != nil
+        let tint = synced ? state.color(camera: m.camera, kind: m.kind) : Theme.loose
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.20))
+            Waveform(env: state.envelopes[m.id] ?? []).fill(tint.opacity(0.75)).padding(.vertical, 4).padding(.horizontal, 2)
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(tint.opacity(0.95), style: StrokeStyle(lineWidth: 1.5, dash: synced ? [] : [5, 4]))
+            if w > 70 {
                 HStack(spacing: 4) {
-                    Text(m.name).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
-                    if let d = item?.driftMs, abs(d) > 1000 / state.effectiveFPS.value {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.system(size: 9))
+                    Text(m.name).font(.system(size: 10.5, weight: .bold)).foregroundColor(Theme.text)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let d = item?.driftMs, abs(d) / 2 > 1000 / state.effectiveFPS.value {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.orange).font(.system(size: 9))
                     }
                 }
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 3))
-                .padding(.leading, 3)
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.back.opacity(0.78)))
+                .padding(4)
             }
         }
-        .frame(width: w, height: 30)
+        .frame(width: w, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .help(tooltip)
     }
 
@@ -369,9 +416,11 @@ struct ClipBar: View {
         var s = "\(m.name)  (\(m.camera))"
         if let g = clip.group, let it = item {
             s += "\nSync group \(g), \(String(format: "%.3f", it.start)) s into the group"
-            if let c = it.confidence, let to = it.matchedTo { s += "\nMatched to \(to), confidence \(Int(c))" }
+            if let a = it.agreement, let n = it.windows, let to = it.matchedTo {
+                s += "\nMatched to \(to): \(Int((a * 100).rounded()))% of \(n) checks agree"
+            }
             if let d = it.driftMs { s += String(format: "\nClock drift %+.0f ms over the overlap", d) }
-        } else {
+        } else if state.result != nil {
             s += "\nNot synced (no reliable audio match)"
         }
         s += "\nTimeline \(Ruler(length: 0).timeLabel(clip.start)) · \(formatDuration(m.duration)) long"
@@ -379,25 +428,22 @@ struct ClipBar: View {
     }
 }
 
+/// Mirrored bars, one every 3 points.
 struct Waveform: Shape {
     let env: [Float]
     func path(in r: CGRect) -> Path {
         var p = Path()
-        guard env.count > 1 else { return p }
-        let mid = r.midY, h = r.height / 2
         let n = env.count
-        let cols = max(2, min(n, Int(r.width)))
-        var top: [CGPoint] = []
+        guard n > 1, r.width > 2 else { return p }
+        let cols = max(2, min(n, Int(r.width / 3)))
+        let step = r.width / CGFloat(cols)
         for c in 0..<cols {
-            let a = c * n / cols, b = max(a + 1, (c + 1) * n / cols)
+            let a = c * n / cols, b = min(n, max(a + 1, (c + 1) * n / cols))
             var v: Float = 0
-            for k in a..<min(b, n) { v = max(v, env[k]) }
-            top.append(CGPoint(x: r.minX + CGFloat(c) / CGFloat(cols - 1) * r.width, y: mid - CGFloat(v) * h))
+            for k in a..<b { v = max(v, env[k]) }
+            let h = max(1, CGFloat(v) * r.height)
+            p.addRect(CGRect(x: r.minX + CGFloat(c) * step, y: r.midY - h / 2, width: max(1, step * 0.68), height: h))
         }
-        p.move(to: CGPoint(x: r.minX, y: mid))
-        for pt in top { p.addLine(to: pt) }
-        for pt in top.reversed() { p.addLine(to: CGPoint(x: pt.x, y: mid + (mid - pt.y))) }
-        p.closeSubpath()
         return p
     }
 }
@@ -413,7 +459,7 @@ struct UnsyncedList: View {
                 Text("Not synced").font(.headline)
                 Text("\(ids.count) clip\(ids.count == 1 ? "" : "s")").foregroundStyle(.secondary).font(.subheadline)
             }
-            Text("No reliable audio match. They are exported to a separate \"Unsynced\" sequence so nothing is lost.")
+            Text("No reliable audio match. They sit at the end of their camera's track.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(ids, id: \.self) { id in
                 if let m = state.info(id) {
@@ -432,26 +478,44 @@ struct UnsyncedList: View {
 
 struct StatusBar: View {
     @EnvironmentObject var state: AppState
+    private var done: Bool { !state.busy && !(state.result?.groups.isEmpty ?? true) }
+
     var body: some View {
         HStack(spacing: 12) {
             if state.busy {
-                ProgressView(value: state.progress).frame(width: 180)
-                Text(state.status).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button("Cancel") { state.cancel() }.controlSize(.small)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(Theme.blue).frame(width: max(8, 180 * CGFloat(min(1, max(0, state.progress)))))
+                }
+                .frame(width: 180, height: 8)
+            } else if done {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundColor(Theme.green)
+            }
+            Text(state.status)
+                .font(.system(size: 12, weight: done ? .bold : .regular))
+                .foregroundColor(done ? Theme.green : Theme.dim)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if !state.media.isEmpty {
+                Image(systemName: "minus.magnifyingglass").foregroundColor(Theme.dim)
+                Slider(value: $state.zoom, in: 0...1).frame(width: 110).controlSize(.small)
+                Image(systemName: "plus.magnifyingglass").foregroundColor(Theme.dim)
+            }
+            if state.busy {
+                Button("Cancel  ⌘.") { state.cancel() }.buttonStyle(FilledButton(color: Color.white.opacity(0.16)))
             } else {
-                Text(state.status).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                if state.result != nil {
-                    Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
-                    Slider(value: $state.zoom, in: 0...1).frame(width: 140).controlSize(.small)
-                    Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
+                Button("Sync  ⌘R") { state.sync() }
+                    .buttonStyle(FilledButton(color: done ? Color.white.opacity(0.16) : Theme.blue))
+                    .disabled(state.media.count < 2)
+                if done {
+                    Button("Export XML  ⌘E") { state.showExportSheet = true }.buttonStyle(FilledButton())
                 }
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 32)
-        .background(.bar)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+        .padding(10)
     }
 }
 
@@ -466,10 +530,10 @@ struct OptionsPanel: View {
                 HStack {
                     Text("Match strictness")
                     Spacer()
-                    Text("\(Int(state.threshold))").monospacedDigit().foregroundStyle(.secondary)
+                    Text("\(Int(state.strictness * 100))%").monospacedDigit().foregroundStyle(.secondary)
                 }
-                Slider(value: $state.threshold, in: 9...30, step: 1)
-                Text("Lower finds matches in noisy or very short clips but risks wrong matches. Unrelated audio scores about 7–9; real matches usually 20+. Default 14.")
+                Slider(value: $state.strictness, in: 0.35...0.8, step: 0.05)
+                Text("How much of the shared sound has to line up. Real matches are usually above 90%, wrong ones below 30%. Lower it only for very noisy clips. Default 50%.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
@@ -594,7 +658,7 @@ struct ExportDoneSheet: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12)))
-            Text("In Premiere Pro: File › Import…, choose this XML. Each sync group becomes its own sequence.")
+            Text("In Premiere Pro: File › Import…, choose this XML.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }

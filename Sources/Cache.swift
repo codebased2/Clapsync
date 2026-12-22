@@ -26,7 +26,7 @@ enum ClapCache {
     static let folderName = "ClapsyncTemp"
     /// Bump when the analysis changes in a way that invalidates old .clap files.
     static let formatVersion: UInt32 = 2
-    static let engineVersion = "e2"
+    static let engineVersion = "e3"
 
     static var fallbackRoot: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -152,11 +152,11 @@ final class PairCache: @unchecked Sendable {
 
     struct Entry: Codable {
         var lag: Double          // start(b) - start(a), seconds
-        var psr: Double          // confidence (0 = no valid overlap)
+        var peak: Double         // correlation peak height
         var overlap: Double
-        var complete: Bool       // true if every search was tried, so the result holds for any threshold
-        var driftPPM: Double?
-        var driftMs: Double?
+        var agree: Int           // windows that agreed on this offset
+        var windows: Int         // windows checked
+        var slope: Double        // clock drift, seconds per second
     }
 
     private var map: [String: Entry] = [:]       // "engine|keyA|keyB"
@@ -189,8 +189,7 @@ final class PairCache: @unchecked Sendable {
         if let e = map[key(a, b)] { return e }
         if var e = map[key(b, a)] {
             e.lag = -e.lag
-            e.driftPPM = e.driftPPM.map { -$0 }
-            e.driftMs = e.driftMs.map { -$0 }
+            e.slope = -e.slope
             return e
         }
         return nil

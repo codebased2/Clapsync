@@ -1,5 +1,5 @@
-// Clapsync sync engine: band-limited GCC-PHAT cross-correlation between audio signals,
-// confidence (peak-to-sidelobe ratio), clock-drift measurement and grouping into synced clusters.
+// Clapsync sync engine: finds candidate offsets by whitened cross-correlation, checks each one across the
+// whole overlap, measures clock drift and groups the clips that match.
 import Foundation
 #if canImport(Accelerate)
 import Accelerate
@@ -49,11 +49,10 @@ final class RealFFT {
         var sc = DSPSplitComplex(realp: re, imagp: im)
         vDSP_fft_zrip(setup, &sc, 1, vDSP_Length(log2n), FFTDirection(FFT_FORWARD))
         #else
-        var zr = [Double](repeating: 0, count: n), zi = [Double](repeating: 0, count: n)
-        for k in 0..<cnt { zr[k] = Double(x[k]) }
-        RealFFT.complexFFT(&zr, &zi, inverse: false)
-        for k in 0..<h { re[k] = Float(zr[k]); im[k] = Float(zi[k]) }
-        re[0] = Float(zr[0]); im[0] = Float(zr[h])
+        for k in 0..<(cnt / 2) { re[k] = x[2 * k]; im[k] = x[2 * k + 1] }
+        if cnt % 2 == 1 { re[cnt / 2] = x[cnt - 1] }
+        portable(re, im, inverse: false)
+        split(re, im, inverse: false)
         #endif
     }
 
@@ -67,49 +66,92 @@ final class RealFFT {
             vDSP_ztoc(&sc, 1, p, 2, vDSP_Length(h))
         }
         #else
-        var zr = [Double](repeating: 0, count: n), zi = [Double](repeating: 0, count: n)
-        zr[0] = Double(re[0]); zr[h] = Double(im[0])
-        for k in 1..<h {
-            zr[k] = Double(re[k]); zi[k] = Double(im[k])
-            zr[n - k] = Double(re[k]); zi[n - k] = -Double(im[k])
-        }
-        RealFFT.complexFFT(&zr, &zi, inverse: true)
-        for k in 0..<n { out[k] = Float(zr[k]) }
+        split(re, im, inverse: true)
+        portable(re, im, inverse: true)
+        for k in 0..<h { out[2 * k] = re[k]; out[2 * k + 1] = im[k] }
         #endif
     }
 
     #if !canImport(Accelerate)
-    static func complexFFT(_ re: inout [Double], _ im: inout [Double], inverse: Bool) {
-        let n = re.count
+    private lazy var tw: (c: [Float], s: [Float]) = {
+        var c = [Float](repeating: 0, count: half), s = c
+        for k in 0..<half { let a = 2 * Double.pi * Double(k) / Double(n); c[k] = Float(cos(a)); s[k] = Float(-sin(a)) }
+        return (c, s)
+    }()
+
+    /// Complex FFT of length n/2, in place.
+    private func portable(_ re: UnsafeMutablePointer<Float>, _ im: UnsafeMutablePointer<Float>, inverse: Bool) {
+        let m = half
+        if m < 2 { return }
         var j = 0
-        for i in 1..<n {
-            var bit = n >> 1
+        for i in 1..<m {
+            var bit = m >> 1
             while j & bit != 0 { j ^= bit; bit >>= 1 }
             j |= bit
-            if i < j { re.swapAt(i, j); im.swapAt(i, j) }
+            if i < j { swap(&re[i], &re[j]); swap(&im[i], &im[j]) }
         }
-        var len = 2
-        while len <= n {
-            let ang = 2 * Double.pi / Double(len) * (inverse ? 1 : -1)
-            let wr = cos(ang), wi = sin(ang)
-            var i = 0
-            while i < n {
-                var cr = 1.0, ci = 0.0
-                for k in 0..<(len / 2) {
-                    let a = i + k, b = i + k + len / 2
-                    let tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr
+        let sg: Float = inverse ? -1 : 1
+        tw.c.withUnsafeBufferPointer { cp in tw.s.withUnsafeBufferPointer { sp in
+            // recursive order keeps big transforms in cache
+            func pass(_ base: Int, _ len: Int) {
+                if len < 2 { return }
+                let hl = len / 2, step = n / len
+                if len > 4096 { pass(base, hl); pass(base + hl, hl) } else {
+                    var l = 2
+                    while l < len {
+                        let q = l / 2, st = n / l
+                        var i = base
+                        while i < base + len { butterflies(i, q, st); i += l }
+                        l <<= 1
+                    }
+                }
+                butterflies(base, hl, step)
+            }
+            func butterflies(_ i: Int, _ q: Int, _ st: Int) {
+                for k in 0..<q {
+                    let c = cp[k * st], s = sp[k * st] * sg
+                    let a = i + k, b = a + q
+                    let tr = re[b] * c - im[b] * s, ti = re[b] * s + im[b] * c
                     re[b] = re[a] - tr; im[b] = im[a] - ti
                     re[a] += tr; im[a] += ti
-                    let ncr = cr * wr - ci * wi
-                    ci = cr * wi + ci * wr; cr = ncr
                 }
-                i += len
             }
-            len <<= 1
+            pass(0, m)
+        } }
+    }
+
+    /// Convert between the half-length complex spectrum and the packed real spectrum.
+    private func split(_ re: UnsafeMutablePointer<Float>, _ im: UnsafeMutablePointer<Float>, inverse: Bool) {
+        let m = half
+        let r0 = re[0], i0 = im[0]
+        re[0] = r0 + i0; im[0] = r0 - i0
+        if inverse { re[0] *= 0.5; im[0] *= 0.5 }
+        var k = 1
+        while k <= m / 2 {
+            let j = m - k
+            let er = 0.5 * (re[k] + re[j]), ei = 0.5 * (im[k] - im[j])
+            let or = 0.5 * (im[k] + im[j]), oi = 0.5 * (re[j] - re[k])
+            if !inverse {
+                let c = tw.c[k], s = tw.s[k]
+                let tr = or * c - oi * s, ti = or * s + oi * c
+                re[k] = er + tr; im[k] = ei + ti
+                re[j] = er - tr; im[j] = ti - ei
+            } else {
+                // X[k] = E + W*O, X[m-k]* = E - W*O
+                let dr = 0.5 * (re[k] - re[j]), di = 0.5 * (im[k] + im[j])
+                let c = tw.c[k], s = -tw.s[k]
+                let zr = dr * c - di * s, zi = dr * s + di * c      // O
+                re[k] = er - zi; im[k] = ei + zr
+                re[j] = er + zi; im[j] = zr - ei
+            }
+            k += 1
         }
     }
     #endif
 }
+
+/// Lets worker threads write separate elements of one array.
+struct SendablePointer<T>: @unchecked Sendable { let p: UnsafeMutablePointer<T>; init(_ p: UnsafeMutablePointer<T>) { self.p = p } }
 
 func nextPow2(_ x: Int) -> Int { var n = 2; while n < x { n <<= 1 }; return n }
 
@@ -131,9 +173,11 @@ final class Spectrum {
 struct SyncEdge {
     var i: Int
     var j: Int
-    var offset: Double      // seconds: start(j) - start(i)
-    var confidence: Double  // peak-to-sidelobe ratio
-    var overlap: Double     // seconds
+    var offset: Double          // seconds: start(j) - start(i), measured at the middle of the overlap
+    var confidence: Double      // evidence: agreeing windows x agreement (used to rank matches)
+    var overlap: Double         // seconds
+    var agreement: Double = 1   // share of the overlap's windows that agree on this offset, 0...1
+    var windows: Int = 0        // windows checked
     var driftPPM: Double? = nil
     var driftMs: Double? = nil
 }
@@ -146,23 +190,41 @@ struct SyncGroup {
     var conflicts: [(Int, Int, Double)]   // pairs whose direct match disagrees with the placement (seconds)
 }
 
-struct Match { let lag: Double; let psr: Double; let overlap: Double }
+/// A possible offset between two signals and how well it survived checking.
+struct Match {
+    var lag: Double             // start(y) - start(x), seconds
+    var peak: Double            // height of the correlation peak over the noise (x RMS)
+    var overlap: Double = 0
+    var agree: Int = 0
+    var windows: Int = 0
+    var slope: Double = 0       // clock drift, seconds per second
+    var agreement: Double { windows > 0 ? Double(agree) / Double(windows) : 0 }
+    var evidence: Double { Double(agree) * agreement }
+}
 
 // MARK: - Engine
+//
+// How a match is made:
+//   1. level:  each signal is divided by its own running loudness, so one bang can't dominate;
+//   2. search: whitened cross-correlation (GCC-PHAT) of the two files gives a few candidate offsets;
+//   3. check:  the overlap at each candidate is cut into windows and every window is asked, on its own,
+//              where it lines up. A real match agrees from end to end. A shared thump, a loop or the
+//              same song at another moment only agrees here and there.
 
 final class SyncEngine {
     let sr: Double
     let bandLo: Double
     let bandHi: Double
-    var threshold: Double = 14
-    var minOverlap: Double = 2
-    var measureDrift = true
+    /// Share of the overlap that has to agree. Real matches are typically 0.9+, wrong ones below 0.3.
+    var minAgreement: Double = 0.5
+    var minOverlap: Double = 3
+    var candidates = 6
     var maxThreads = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount - 1))
 
     private var fftCache: [Int: RealFFT] = [:]
     private let lock = NSLock()
 
-    init(sampleRate: Double = 4000, band: (Double, Double) = (100, 1900)) {
+    init(sampleRate: Double = 4000, band: (Double, Double) = (100, 1800)) {
         sr = sampleRate; bandLo = band.0; bandHi = band.1
     }
 
@@ -174,179 +236,324 @@ final class SyncEngine {
         return f
     }
 
-    func spectrum(_ x: UnsafeBufferPointer<Float>, n: Int) -> Spectrum {
+    func accept(_ m: Match) -> Bool {
+        if m.windows >= 6 { return m.agree >= 5 && m.agreement >= minAgreement }
+        // very short overlaps: every window must agree and the peak itself must be clear
+        return m.windows >= 3 && m.agree == m.windows && m.peak >= 8
+    }
+
+    // MARK: 1. level
+
+    /// Divide by the running RMS (0.5 s) and limit peaks.
+    func level(_ x: [Float]) -> [Float] {
+        let n = x.count
+        guard n > 16 else { return x }
+        var mean = 0.0
+        for v in x { mean += Double(v) }
+        mean /= Double(n)
+        let half = max(1, Int(0.25 * sr))
+        var total = 0.0
+        for v in x { let d = Double(v) - mean; total += d * d }
+        let floorRMS = 0.02 * (total / Double(n)).squareRoot() + 1e-9
+        var out = [Float](repeating: 0, count: n)
+        var acc = 0.0, cnt = 0
+        x.withUnsafeBufferPointer { p in
+            for i in 0..<min(half, n) { let d = Double(p[i]) - mean; acc += d * d; cnt += 1 }
+            for i in 0..<n {
+                if i + half < n { let d = Double(p[i + half]) - mean; acc += d * d; cnt += 1 }
+                if i - half - 1 >= 0 { let d = Double(p[i - half - 1]) - mean; acc -= d * d; cnt -= 1 }
+                let r = (max(0, acc) / Double(max(1, cnt))).squareRoot()
+                out[i] = Float(max(-3, min(3, (Double(p[i]) - mean) / (r + floorRMS))))
+            }
+        }
+        return out
+    }
+
+    // MARK: 2. search
+
+    private func bandBins(_ n: Int) -> (Int, Int) {
+        (max(1, Int((bandLo * Double(n) / sr).rounded(.up))), min(n / 2, Int(bandHi * Double(n) / sr) + 1))
+    }
+
+    /// Whitened spectrum: every frequency in the band gets equal weight, the rest is zero.
+    func whiteSpectrum(_ x: UnsafeBufferPointer<Float>, n: Int) -> Spectrum {
         let s = Spectrum(n: n)
         fft(n).forward(x, re: s.re, im: s.im)
+        let (k0, k1) = bandBins(n)
+        var sum = 0.0
+        for k in k0..<k1 { sum += Double((s.re[k] * s.re[k] + s.im[k] * s.im[k]).squareRoot()) }
+        let eps = Float(0.001 * sum / Double(max(1, k1 - k0))) + 1e-20
+        for k in 0..<k0 { s.re[k] = 0; s.im[k] = 0 }
+        for k in k0..<k1 {
+            let w = 1 / ((s.re[k] * s.re[k] + s.im[k] * s.im[k]).squareRoot() + eps)
+            s.re[k] *= w; s.im[k] *= w
+        }
+        for k in k1..<(n / 2) { s.re[k] = 0; s.im[k] = 0 }
         return s
     }
 
-    /// Correlate two signals given x's spectrum. Returns lag (s) such that start(y) - start(x) = lag.
-    func correlate(X: Spectrum, lx: Int, y: UnsafeBufferPointer<Float>, minOverlap mo: Double) -> Match? {
+    /// The best few offsets of y against x (given x's white spectrum), at least 0.25 s apart.
+    func search(X: Spectrum, lx: Int, y: UnsafeBufferPointer<Float>) -> [Match] {
         let n = X.n, h = n / 2, ly = y.count
-        let f = fft(n)
-        let yr = UnsafeMutablePointer<Float>.allocate(capacity: h)
-        let yi = UnsafeMutablePointer<Float>.allocate(capacity: h)
+        let mo = Int(min(minOverlap, 2) * sr)
+        guard lx > mo, ly > mo else { return [] }
+        let Y = whiteSpectrum(y, n: n)
+        let (k0, k1) = bandBins(n)
+        for k in k0..<k1 {
+            let xr = X.re[k], xi = X.im[k], a = Y.re[k], b = Y.im[k]
+            Y.re[k] = xr * a + xi * b
+            Y.im[k] = xi * a - xr * b
+        }
         let out = UnsafeMutablePointer<Float>.allocate(capacity: n)
-        defer { yr.deallocate(); yi.deallocate(); out.deallocate() }
-        f.forward(y, re: yr, im: yi)
-        // cross spectrum R = X * conj(Y), PHAT-weighted inside the band, written into yr/yi
-        let k0 = max(1, Int((bandLo * Double(n) / sr).rounded(.up)))
-        let k1 = min(h, Int(bandHi * Double(n) / sr) + 1)
-        guard k1 > k0 + 8 else { return nil }
-        var sum = 0.0
-        for k in k0..<k1 {
-            let xr = X.re[k], xi = X.im[k], a = yr[k], b = yi[k]
-            let rr = xr * a + xi * b
-            let ri = xi * a - xr * b
-            yr[k] = rr; yi[k] = ri
-            sum += Double((rr * rr + ri * ri).squareRoot())
+        defer { out.deallocate() }
+        fft(n).inverse(re: Y.re, im: Y.im, out: out)
+        _ = h
+        let lo = mo - ly, hi = lx - mo            // allowed lags
+        let block = max(1, Int(0.25 * sr))
+        var best: [(v: Float, lag: Int)] = []
+        var energy = 0.0
+        var lag = lo
+        while lag < hi {
+            let end = min(hi, lag + block)
+            var bv: Float = -1, bl = lag
+            var e: Float = 0
+            for l in lag..<end {
+                let v = abs(l >= 0 ? out[l] : out[n + l])
+                e += v * v
+                if v > bv { bv = v; bl = l }
+            }
+            energy += Double(e)
+            best.append((bv, bl))
+            lag = end
         }
-        let floor = Float(0.001 * sum / Double(k1 - k0)) + 1e-30
-        for k in k0..<k1 {
-            let m = (yr[k] * yr[k] + yi[k] * yi[k]).squareRoot()
-            let w = 1 / (m + floor)
-            yr[k] *= w; yi[k] *= w
+        let rms = Float((energy / Double(max(1, hi - lo))).squareRoot()) + 1e-30
+        best.sort { $0.v > $1.v }
+        var res: [Match] = []
+        for b in best {
+            if res.count >= candidates { break }
+            if res.contains(where: { abs($0.lag * sr - Double(b.lag)) < Double(block) }) { continue }
+            res.append(Match(lag: Double(b.lag) / sr, peak: Double(b.v / rms)))
         }
-        for k in 0..<k0 { yr[k] = 0; yi[k] = 0 }
-        for k in k1..<h { yr[k] = 0; yi[k] = 0 }
-        f.inverse(re: yr, im: yi, out: out)
-        return peak(out, n: n, lx: lx, ly: ly, minOv: Int(mo * sr))
+        return res
     }
 
-    private func peak(_ c: UnsafeMutablePointer<Float>, n: Int, lx: Int, ly: Int, minOv: Int) -> Match? {
-        guard lx >= minOv, ly >= minOv, minOv > 0 else { return nil }
-        let lagMin = minOv - ly, lagMax = lx - minOv
-        guard lagMax > lagMin else { return nil }
-        @inline(__always) func val(_ lag: Int) -> Float { abs(lag >= 0 ? c[lag] : c[n + lag]) }
-        var best: Float = -1, bestLag = 0
-        for lag in lagMin...lagMax {
-            let v = val(lag)
-            if v > best { best = v; bestLag = lag }
+    // MARK: 3. check
+
+    /// Ask windows across the whole overlap where they line up, and count how many agree with `m.lag`
+    /// (allowing for a small, steady clock drift). Updates the offset, drift and agreement.
+    func verify(_ m: Match, _ x: [Float], _ y: [Float]) -> Match {
+        var r = m
+        let lagS = Int((m.lag * sr).rounded())
+        let a = max(0, lagS), b = min(x.count, lagS + y.count)
+        r.overlap = Double(max(0, b - a)) / sr
+        r.agree = 0; r.windows = 0; r.slope = 0
+        guard r.overlap >= minOverlap else { return r }
+        let W = Int(min(4, max(1, r.overlap / 3)) * sr)
+        let search = Int(sr)                                   // each window may look 1 s either way
+        let total = (b - a) / W
+        guard total >= 3 else { return r }
+        let count = min(total, 120)
+        let n = nextPow2(W + 2 * search)
+        let f = fft(n)
+        let (k0, k1) = bandBins(n)
+        let X = Spectrum(n: n), Y = Spectrum(n: n)
+        let out = UnsafeMutablePointer<Float>.allocate(capacity: n)
+        var xb = [Float](repeating: 0, count: W + 2 * search)
+        defer { out.deallocate() }
+
+        var ts: [Double] = [], ds: [Double] = []                // window centre, offset from m.lag
+        ts.reserveCapacity(count); ds.reserveCapacity(count)
+
+        func vote(_ w: Int) {
+            let s = a + w * W                                    // window start in x
+            for i in 0..<xb.count {
+                let p = s - search + i
+                xb[i] = p >= 0 && p < x.count ? x[p] : 0
+            }
+            xb.withUnsafeBufferPointer { f.forward($0, re: X.re, im: X.im) }
+            y.withUnsafeBufferPointer { yp in
+                f.forward(UnsafeBufferPointer(rebasing: yp[(s - lagS)..<(s - lagS + W)]), re: Y.re, im: Y.im)
+            }
+            for k in 0..<k0 { Y.re[k] = 0; Y.im[k] = 0 }
+            for k in k0..<k1 {
+                let rr = X.re[k] * Y.re[k] + X.im[k] * Y.im[k]
+                let ri = X.im[k] * Y.re[k] - X.re[k] * Y.im[k]
+                let w = 1 / ((rr * rr + ri * ri).squareRoot() + 1e-12)
+                Y.re[k] = rr * w; Y.im[k] = ri * w
+            }
+            for k in k1..<(n / 2) { Y.re[k] = 0; Y.im[k] = 0 }
+            f.inverse(re: Y.re, im: Y.im, out: out)
+            var bv: Float = -1, bi = 0
+            for i in 0...(2 * search) { let v = abs(out[i]); if v > bv { bv = v; bi = i } }
+            var frac = 0.0
+            if bi > 0 && bi < 2 * search {
+                let y0 = Double(abs(out[bi - 1])), y1 = Double(bv), y2 = Double(abs(out[bi + 1]))
+                let den = y0 - 2 * y1 + y2
+                if den != 0 { frac = max(-0.5, min(0.5, 0.5 * (y0 - y2) / den)) }
+            }
+            ts.append(Double(s + W / 2) / sr)
+            ds.append((Double(bi - search) + frac) / sr)
         }
-        let ex = Int(0.05 * sr)
-        var s = 0.0, s2 = 0.0, cnt = 0
-        for lag in lagMin...lagMax where abs(lag - bestLag) > ex {
-            let v = Double(val(lag)); s += v; s2 += v * v; cnt += 1
+
+        // a quick look at 12 windows rules out most wrong candidates
+        let order = (0..<count).map { count == 1 ? 0 : $0 * (total - 1) / (count - 1) }
+        if count > 24 {
+            let quick = (0..<12).map { order[$0 * (count - 1) / 11] }
+            for w in quick { vote(w) }
+            let q = consensus(ts, ds, span: r.overlap)
+            if q.count < 4 {
+                r.agree = q.count; r.windows = 12
+                return r
+            }
+            ts.removeAll(keepingCapacity: true); ds.removeAll(keepingCapacity: true)
         }
-        guard cnt >= 100 else { return nil }
-        let mean = s / Double(cnt)
-        let sd = max(1e-12, (s2 / Double(cnt) - mean * mean).squareRoot())
-        var psr = (Double(best) - mean) / sd
-        // ambiguity: the best peak more than 1 s away. Repeated music or a PA can match the wrong moment,
-        // so a near-equal second peak makes the match untrustworthy.
-        let away = Int(1.0 * sr)
-        var second: Float = 0
-        for lag in lagMin...lagMax where abs(lag - bestLag) > away {
-            let v = val(lag); if v > second { second = v }
-        }
-        let ratio = best > 0 ? Double(second / best) : 1
-        if ratio > 0.7 { psr *= max(0, (1 - ratio) / 0.3) }
-        var frac = 0.0
-        if bestLag > -(ly - 1), bestLag < lx - 1 {
-            let y0 = Double(val(bestLag - 1)), y1 = Double(best), y2 = Double(val(bestLag + 1))
-            let den = y0 - 2 * y1 + y2
-            if den != 0 { frac = max(-1, min(1, 0.5 * (y0 - y2) / den)) }
-        }
-        let lag = Double(bestLag) + frac
-        let ov = min(lx, bestLag + ly) - max(0, bestLag)
-        return Match(lag: lag / sr, psr: psr, overlap: Double(ov) / sr)
+        for w in order { vote(w) }
+        let c = consensus(ts, ds, span: r.overlap)
+        r.agree = c.count
+        r.windows = ts.count
+        r.slope = c.slope
+        r.lag = m.lag + (Double(lagS) / sr - m.lag) + c.offset
+        return r
     }
 
-    func correlate(_ x: [Float], _ y: [Float], minOverlap mo: Double) -> Match? {
-        let n = nextPow2(x.count + y.count - 1)
-        let X = x.withUnsafeBufferPointer { spectrum($0, n: n) }
-        return y.withUnsafeBufferPointer { correlate(X: X, lx: x.count, y: $0, minOverlap: mo) }
+    /// Largest set of windows whose offsets sit on one line d = offset + slope * (t - middle).
+    private func consensus(_ t: [Double], _ d: [Double], span: Double) -> (count: Int, offset: Double, slope: Double) {
+        guard !t.isEmpty else { return (0, 0, 0) }
+        let tol = 0.025, near = 0.25
+        let mid = (t.min()! + t.max()!) / 2
+        let slopes: [Double] = span < 120 ? [0] : (-20...20).map { Double($0) * 10e-6 }
+        var best = (count: 0, offset: 0.0, slope: 0.0)
+        for s in slopes.sorted(by: { abs($0) < abs($1) }) {
+            let r = zip(t, d).map { $1 - s * ($0 - mid) }.filter { abs($0) <= near }.sorted()
+            var lo = 0
+            for hi in r.indices {
+                while r[hi] - r[lo] > 2 * tol { lo += 1 }
+                if hi - lo + 1 > best.count { best = (hi - lo + 1, r[(lo + hi) / 2], s) }
+            }
+        }
+        // refine with a straight-line fit through the agreeing windows
+        var st = 0.0, sd = 0.0, stt = 0.0, std = 0.0, n = 0.0
+        for (ti, di) in zip(t, d) where abs(di - best.offset - best.slope * (ti - mid)) <= tol {
+            let u = ti - mid
+            st += u; sd += di; stt += u * u; std += u * di; n += 1
+        }
+        if n >= 3 {
+            let den = n * stt - st * st
+            if span >= 120 && den > 1e-6 {
+                best.slope = (n * std - st * sd) / den
+                best.offset = (sd - best.slope * st) / n
+            } else {
+                best.slope = 0
+                best.offset = sd / n
+            }
+        }
+        return best
     }
 
-    // MARK: drift
+    // MARK: pairs
 
-    func estimateDrift(_ e: inout SyncEdge, _ x: [Float], _ y: [Float]) {
-        let lx = x.count, ly = y.count
-        let a0 = max(0, e.offset)
-        let a1 = min(Double(lx) / sr, e.offset + Double(ly) / sr)
-        let ov = a1 - a0
-        guard ov >= 30 else { return }
-        let w = min(30.0, ov / 3)
-        let s = Int(0.75 * sr)
-        func local(_ t0: Double) -> (Double, Double)? {
-            let A = Int(t0 * sr)
-            let aEnd = min(lx, A + Int(w * sr))
-            let B = max(0, Int(((t0 - e.offset) * sr).rounded()) - s)
-            let bEnd = min(ly, B + Int(w * sr) + 2 * s)
-            guard aEnd - A > Int(2 * sr), bEnd - B > Int(2 * sr) else { return nil }
-            var xa = Array(x[A..<aEnd]), yb = Array(y[B..<bEnd])
-            condition(&xa, sampleRate: sr, taper: 0.25)
-            condition(&yb, sampleRate: sr, taper: 0.25)
-            guard let m = correlate(xa, yb, minOverlap: min(2, w / 2)), m.psr >= 6 else { return nil }
-            return (m.lag + Double(A - B) / sr, t0 + w / 2)
+    /// Full comparison of two levelled signals. `x` should be the longer one.
+    func match(X: Spectrum, x: [Float], y: [Float]) -> Match? {
+        var best: Match? = nil
+        func consider(_ list: [Match]) -> Bool {
+            for c in list {
+                let v = verify(c, x, y)
+                if best == nil || v.evidence > best!.evidence { best = v }
+                if accept(v) && v.agreement > 0.8 { return true }
+            }
+            return best.map { accept($0) } ?? false
         }
-        guard let h = local(a0), let t = local(a1 - w), t.1 - h.1 > 1 else { return }
-        let dd = t.0 - h.0
-        let ppm = dd / (t.1 - h.1) * 1e6
-        if abs(ppm) <= 2000 {
-            e.driftPPM = ppm
-            e.driftMs = dd * 1000 * (ov / (t.1 - h.1))
+        let whole = y.withUnsafeBufferPointer { search(X: X, lx: x.count, y: $0) }
+        if consider(whole) { return best }
+        // long files: clock drift can blur the peak, and partly overlapping files dilute it
+        let chunk = Int(90 * sr)
+        if y.count > Int(150 * sr) {
+            for st in [0, (y.count - chunk) / 2, y.count - chunk] {
+                let part = y.withUnsafeBufferPointer { p in
+                    search(X: X, lx: x.count, y: UnsafeBufferPointer(rebasing: p[st..<(st + chunk)]))
+                }
+                let shifted = part.prefix(3).map { Match(lag: $0.lag - Double(st) / sr, peak: $0.peak) }
+                if consider(shifted) { return best }
+            }
         }
+        return best
     }
 
-    // MARK: pairwise matching
+    /// Convenience for two raw signals.
+    func compare(_ x: [Float], _ y: [Float]) -> Match? {
+        let a = level(x), b = level(y)
+        let X = a.withUnsafeBufferPointer { whiteSpectrum($0, n: nextPow2(a.count + b.count)) }
+        return match(X: X, x: a, y: b)
+    }
 
-    /// Matches all signals. Recorders (audio-only files) are compared with everything; cameras are compared
-    /// with each other only when they are not already connected through a recorder or another camera.
-    func matchAll(_ sig: [[Float]], isRecorder: [Bool], keys: [String?]? = nil,
+    private func edge(_ a: Int, _ c: Int, _ m: Match) -> SyncEdge {
+        var e = SyncEdge(i: a, j: c, offset: m.lag, confidence: m.evidence, overlap: m.overlap,
+                         agreement: m.agreement, windows: m.windows)
+        if m.overlap >= 120 { e.driftPPM = m.slope * 1e6; e.driftMs = m.slope * m.overlap * 1000 }
+        return e
+    }
+
+    /// Matches all signals, longest first. Once two clips are placed in the same group their relation is
+    /// known, so later pairs are only checked at the predicted offset instead of searched from scratch.
+    func matchAll(_ raw: [[Float]], facts: [ClipFacts], keys: [String?]? = nil,
                   cache: PairCache? = nil,
                   progress: @escaping (Double, String) -> Void,
                   cancelled: @escaping () -> Bool) -> [SyncEdge] {
-        let N = sig.count
+        let N = raw.count
+        var sig = [[Float]](repeating: [], count: N)
+        sig.withUnsafeMutableBufferPointer { buf in
+            let base = SendablePointer(buf.baseAddress!)
+            DispatchQueue.concurrentPerform(iterations: N) { i in
+                let v = self.level(raw[i])
+                base.p[i] = v
+            }
+        }
         let usable = (0..<N).filter { Double(sig[$0].count) > sr * minOverlap }
-        var parent = Array(0..<N)
-        func find(_ a: Int) -> Int { var a = a; while parent[a] != a { parent[a] = parent[parent[a]]; a = parent[a] }; return a }
-        func unite(_ a: Int, _ b: Int) { parent[find(a)] = find(b) }
-
-        let recs = usable.filter { isRecorder[$0] }.sorted { sig[$0].count > sig[$1].count }
-        let cams = usable.filter { !isRecorder[$0] }.sorted { sig[$0].count > sig[$1].count }
-        let anchors = recs + cams
-        var done = Set<Int>()           // pair keys i*N+j evaluated
-        var edges: [SyncEdge] = []
+        let anchors = usable.sorted { (sig[$0].count, $1) > (sig[$1].count, $0) }
         let totalPairs = max(1, usable.count * (usable.count - 1) / 2)
         var evaluated = 0
+        var edges: [SyncEdge] = []
 
         for (ai, a) in anchors.enumerated() {
             if cancelled() { break }
-            let anchorIsRec = ai < recs.count
-            var cands = usable.filter { $0 != a && !done.contains(min(a, $0) * N + max(a, $0)) }
-            _ = anchorIsRec
-            for c in cands { done.insert(min(a, c) * N + max(a, c)) }
-            // answer from the match cache where possible
-            if let cache = cache, let keys = keys, let ka = keys[a] {
-                var still: [Int] = []
-                for c in cands {
-                    guard let kc = keys[c], let ce = cache.get(ka, kc), ce.psr >= threshold || ce.complete else {
-                        still.append(c); continue
-                    }
-                    evaluated += 1
-                    guard ce.psr >= threshold else { continue }
-                    var e = SyncEdge(i: a, j: c, offset: ce.lag, confidence: ce.psr, overlap: ce.overlap,
-                                     driftPPM: ce.driftPPM, driftMs: ce.driftMs)
-                    if measureDrift && e.driftPPM == nil {
-                        estimateDrift(&e, sig[a], sig[c])
-                        var upd = ce; upd.driftPPM = e.driftPPM; upd.driftMs = e.driftMs
-                        if e.driftPPM != nil { cache.put(ka, kc, upd) }
-                    }
-                    edges.append(e)
-                    unite(a, c)
-                }
-                progress(Double(evaluated) / Double(totalPairs), "Matching")
-                cands = still
+            // where everything stands so far
+            var place: [Int: (g: Int, p: Double)] = [:]
+            for (gi, g) in SyncEngine.buildGroups(count: N, edges: edges, facts: facts).groups.enumerated() {
+                for (k, p) in g.position { place[k] = (gi, p) }
             }
-            // group candidates by FFT size
+            enum Job { case check(Double), full }
+            var jobs: [(c: Int, job: Job)] = []
+            for c in anchors[(ai + 1)...] {
+                let fa = facts[a], fc = facts[c]
+                if fa.camera == fc.camera && fa.isRecorder == fc.isRecorder
+                    && abs(fa.duration - fc.duration) > max(1, 0.02 * fa.duration) {
+                    evaluated += 1; continue                       // one camera can't record two clips at once
+                }
+                if let pa = place[a], let pc = place[c], pa.g == pc.g {
+                    let lag = pc.p - pa.p
+                    if min(fa.duration, lag + fc.duration) - max(0, lag) < minOverlap { evaluated += 1; continue }
+                    jobs.append((c, .check(lag))); continue
+                }
+                if let cache = cache, let ka = keys?[a] ?? nil, let kc = keys?[c] ?? nil, let e = cache.get(ka, kc) {
+                    let m = Match(lag: e.lag, peak: e.peak, overlap: e.overlap, agree: e.agree, windows: e.windows, slope: e.slope)
+                    if accept(m) { edges.append(edge(a, c, m)) }
+                    evaluated += 1; continue
+                }
+                jobs.append((c, .full))
+            }
+            progress(Double(evaluated) / Double(totalPairs), "Matching")
+            if jobs.isEmpty { continue }
+
+            // one spectrum of the anchor per transform size, largest first
             var byN: [Int: [Int]] = [:]
-            for c in cands { byN[nextPow2(sig[a].count + sig[c].count - 1), default: []].append(c) }
+            for (k, j) in jobs.enumerated() {
+                if case .full = j.job { byN[nextPow2(sig[a].count + sig[j.c].count), default: []].append(k) }
+                else { byN[0, default: []].append(k) }
+            }
             for (n, list) in byN.sorted(by: { $0.key > $1.key }) {
                 if cancelled() { break }
-                let X = sig[a].withUnsafeBufferPointer { spectrum($0, n: n) }
-                let perThreadBytes = Double(n) * 16
-                let threads = max(1, min(maxThreads, Int(1.6e9 / perThreadBytes), list.count))
+                let X = n > 0 ? sig[a].withUnsafeBufferPointer { whiteSpectrum($0, n: n) } : nil
+                let threads = max(1, min(maxThreads, n > 0 ? Int(1.6e9 / (Double(n) * 8)) : maxThreads, list.count))
                 var results = [SyncEdge?](repeating: nil, count: list.count)
                 let rlock = NSLock()
                 var next = 0
@@ -356,59 +563,34 @@ final class SyncEngine {
                         let k = next; next += 1
                         rlock.unlock()
                         if k >= list.count || cancelled() { break }
-                        let c = list[k]
-                        let (found, complete) = self.match(X: X, x: sig[a], y: sig[c])
-                        let ka = keys?[a] ?? nil, kc = keys?[c] ?? nil
-                        guard let m = found, m.psr >= threshold else {
-                            if let cache = cache, let ka = ka, let kc = kc {
-                                cache.put(ka, kc, PairCache.Entry(lag: found?.lag ?? 0, psr: found?.psr ?? 0,
-                                                                  overlap: found?.overlap ?? 0, complete: complete))
+                        let j = jobs[list[k]]
+                        var found: Match? = nil
+                        switch j.job {
+                        case .check(let lag):
+                            let v = self.verify(Match(lag: lag, peak: 0), sig[a], sig[j.c])
+                            if v.windows >= 6 && self.accept(v) { found = v }
+                        case .full:
+                            if let X = X, let m = self.match(X: X, x: sig[a], y: sig[j.c]) {
+                                if let cache = cache, let ka = keys?[a] ?? nil, let kc = keys?[j.c] ?? nil {
+                                    cache.put(ka, kc, PairCache.Entry(lag: m.lag, peak: m.peak, overlap: m.overlap,
+                                                                      agree: m.agree, windows: m.windows, slope: m.slope))
+                                }
+                                if self.accept(m) { found = m }
                             }
-                            rlock.lock(); evaluated += 1; rlock.unlock()
-                            progress(Double(evaluated) / Double(totalPairs), "Matching")
-                            continue
                         }
-                        var e = SyncEdge(i: a, j: c, offset: m.lag, confidence: m.psr, overlap: m.overlap)
-                        if measureDrift { estimateDrift(&e, sig[a], sig[c]) }
-                        if let cache = cache, let ka = ka, let kc = kc {
-                            cache.put(ka, kc, PairCache.Entry(lag: m.lag, psr: m.psr, overlap: m.overlap, complete: complete,
-                                                              driftPPM: e.driftPPM, driftMs: e.driftMs))
-                        }
-                        rlock.lock(); results[k] = e; evaluated += 1; rlock.unlock()
-                        progress(Double(evaluated) / Double(totalPairs), "Matching")
+                        rlock.lock()
+                        if let m = found { results[k] = self.edge(a, j.c, m) }
+                        evaluated += 1
+                        let p = Double(evaluated) / Double(totalPairs)
+                        rlock.unlock()
+                        progress(p, "Matching")
                     }
                 }
-                for e in results.compactMap({ $0 }) {
-                    edges.append(e)
-                    unite(e.i, e.j)
-                }
+                edges += results.compactMap { $0 }
             }
         }
         progress(1, "Matching")
         return edges
-    }
-
-    /// Whole-clip match; for long clips that fail (clock drift smears the peak) retry with 90 s chunks.
-    /// `complete` is true when every search was tried, so the result is valid for any threshold.
-    func match(X: Spectrum, x: [Float], y: [Float]) -> (Match?, complete: Bool) {
-        let whole = y.withUnsafeBufferPointer { correlate(X: X, lx: x.count, y: $0, minOverlap: minOverlap) }
-        if let w = whole, w.psr >= threshold { return (w, false) }
-        let chunk = Int(90 * sr)
-        guard y.count > Int(150 * sr) else { return (whole, true) }
-        var best = whole
-        let starts = [0, (y.count - chunk) / 2, y.count - chunk]
-        for st in starts {
-            var part = Array(y[st..<(st + chunk)])
-            condition(&part, sampleRate: sr, taper: 0.25)
-            guard let m = part.withUnsafeBufferPointer({ correlate(X: X, lx: x.count, y: $0, minOverlap: minOverlap) }) else { continue }
-            let lag = m.lag - Double(st) / sr
-            let lagS = Int(lag * sr)
-            let adj = Match(lag: lag, psr: m.psr,
-                            overlap: Double(min(x.count, lagS + y.count) - max(0, lagS)) / sr)
-            if best == nil || adj.psr > best!.psr { best = adj }
-            if adj.psr >= threshold { return (best, false) }
-        }
-        return (best, true)
     }
 
     // MARK: grouping
@@ -418,7 +600,8 @@ final class SyncEngine {
         var duration: Double
         var isRecorder: Bool
         var camera: String          // clips with the same camera can't overlap in time
-        var recorded: Double?       // recording start from file metadata (epoch seconds), if known
+        var recorded: Double?       // recording start (epoch seconds), only if the file is a camera original:
+                                    // a re-exported clip carries its export date, which says nothing
     }
 
     struct Rejection { var edge: SyncEdge; var reason: String }

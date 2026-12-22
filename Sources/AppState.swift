@@ -29,7 +29,8 @@ struct SyncResult {
     struct Item: Identifiable {
         var id: UUID              // media id
         var start: Double
-        var confidence: Double?   // of the match that placed it
+        var agreement: Double?    // share of the overlap that agrees with this placement, 0...1
+        var windows: Int?         // how many places were checked
         var driftMs: Double?
         var matchedTo: String?
     }
@@ -54,11 +55,6 @@ struct ExportedFile: Identifiable {
     let sequences: Int
 }
 
-let groupPalette: [Color] = [
-    Color(red: 0.25, green: 0.56, blue: 0.98), Color(red: 0.96, green: 0.55, blue: 0.20),
-    Color(red: 0.62, green: 0.40, blue: 0.95), Color(red: 0.12, green: 0.72, blue: 0.62),
-    Color(red: 0.93, green: 0.33, blue: 0.50), Color(red: 0.80, green: 0.70, blue: 0.15),
-]
 
 @MainActor
 final class AppState: ObservableObject {
@@ -71,7 +67,8 @@ final class AppState: ObservableObject {
     @Published var busy = false
     @Published var progress: Double = 0
     @Published var status = "Drop camera clips and audio recordings to begin."
-    @Published var threshold: Double = 14
+    @Published var strictness: Double = 0.5       // share of the overlap that has to agree
+    @Published var matching = false               // comparing waveforms right now
     @Published var measureDrift = true
     @Published var useCache = true                // keep analysis + matches in ClapsyncTemp folders
     @Published var cacheBytes: Int64 = 0
@@ -232,14 +229,15 @@ final class AppState: ObservableObject {
         if media.isEmpty { return "Drop camera clips and audio recordings to begin." }
         let v = media.filter { $0.kind == .video }.count, a = media.count - v
         let cams = cameraOrder.count
-        var s = "\(cams) camera\(cams == 1 ? "" : "s")/recorder\(cams == 1 ? "" : "s") · \(v) video, \(a) audio file\(a == 1 ? "" : "s")"
         if let r = result {
-            let synced = r.groups.reduce(0) { $0 + $1.items.count }
-            s += " · \(r.groups.count) sync group\(r.groups.count == 1 ? "" : "s"), \(synced) synced, \(r.unsynced.count) unsynced"
-            s += String(format: " · %.1f s", r.elapsed)
-        } else {
-            s += " · press Sync"
+            let n = r.groups.count, synced = r.groups.reduce(0) { $0 + $1.items.count }
+            var s = "\(n) sync group\(n == 1 ? "" : "s") · \(synced) of \(media.count) clips synced"
+            if !r.unsynced.isEmpty { s += " · \(r.unsynced.count) without a match" }
+            return s + String(format: " · %.1f s", r.elapsed)
         }
+        var s = "\(v) video clip\(v == 1 ? "" : "s")"
+        if a > 0 { s += ", \(a) audio file\(a == 1 ? "" : "s")" }
+        s += " on \(cams) track\(cams == 1 ? "" : "s") · press Sync"
         return s
     }
 
@@ -255,7 +253,7 @@ final class AppState: ObservableObject {
         let need = items.filter { signals[$0.id] == nil }
         var have: [UUID: [Float]] = [:]
         for m in items { if let s = signals[m.id] { have[m.id] = s } }
-        let thr = threshold, drift = measureDrift, cacheOn = useCache
+        let strict = strictness, drift = measureDrift, cacheOn = useCache
         let flag = cancelFlag
         let t0 = Date()
         status = need.isEmpty ? "Matching waveforms…" : "Reading audio (0 of \(need.count))…"
@@ -291,14 +289,13 @@ final class AppState: ObservableObject {
 
             // 2. match (background threads)
             status = "Matching waveforms…"
+            matching = true
             let sigs = items.map { have[$0.id] ?? [] }
-            let isRec = items.map { $0.kind == .audio }
             let urls = items.map { $0.url }
             let throttle = ProgressThrottle { p in Task { @MainActor in AppState.shared.progress = 0.3 + 0.7 * p } }
             let (edges, groups, loners, rejected) = await Task.detached(priority: .userInitiated) { () -> ([SyncEdge], [SyncGroup], [Int], [SyncEngine.Rejection]) in
                 let eng = SyncEngine(sampleRate: MediaIO.analysisRate)
-                eng.threshold = thr
-                eng.measureDrift = drift
+                eng.minAgreement = strict
                 var keys: [String?] = urls.map { _ in nil }
                 var cache: PairCache? = nil
                 if cacheOn {
@@ -307,20 +304,21 @@ final class AppState: ObservableObject {
                     PairCache.shared.register(reg)
                     cache = PairCache.shared
                 }
-                let edges = eng.matchAll(sigs, isRecorder: isRec, keys: keys, cache: cache,
-                                         progress: { p, _ in throttle.report(p) }, cancelled: { flag.isSet })
-                cache?.save()
                 let facts = items.map { m in
                     SyncEngine.ClipFacts(duration: m.duration, isRecorder: m.kind == .audio, camera: m.camera,
-                                         recorded: m.metadataDate?.timeIntervalSince1970)
+                                         recorded: m.originalDate?.timeIntervalSince1970)
                 }
+                let edges = eng.matchAll(sigs, facts: facts, keys: keys, cache: cache,
+                                         progress: { p, _ in throttle.report(p) }, cancelled: { flag.isSet })
+                cache?.save()
                 let (g, l, rej) = SyncEngine.buildGroups(count: sigs.count, edges: edges, facts: facts)
                 return (edges, g, l, rej)
             }.value
             _ = edges
+            matching = false
             if flag.isSet { finishCancelled(); return }
 
-            var r = makeResult(items: items, groups: groups, loners: loners)
+            var r = makeResult(items: items, groups: groups, loners: loners, drift: drift)
             r.rejected = rejected.map { "\(items[$0.edge.i].name) ↔ \(items[$0.edge.j].name): \($0.reason)" }
             for (id, why) in failed { r.unreadable[id] = why }
             r.elapsed = Date().timeIntervalSince(t0)
@@ -330,18 +328,19 @@ final class AppState: ObservableObject {
             status = summaryLine()
             refreshCacheSize()
             if r.groups.isEmpty {
-                alertMessage = "No matches found. Check that the clips were recorded at the same time and have audible sound, or lower the match sensitivity threshold in Options."
+                alertMessage = "No matches found. Check that the clips were recorded at the same time and have audible sound, or lower Match strictness in Options."
             }
         }
     }
 
     private func finishCancelled() {
         busy = false
+        matching = false
         progress = 0
         status = "Cancelled. " + summaryLine()
     }
 
-    private func makeResult(items: [MediaInfo], groups: [SyncGroup], loners: [Int]) -> SyncResult {
+    private func makeResult(items: [MediaInfo], groups: [SyncGroup], loners: [Int], drift: Bool) -> SyncResult {
         var r = SyncResult()
         let fps = effectiveFPS.value
         for (gi, g) in groups.enumerated() {
@@ -363,13 +362,14 @@ final class AppState: ObservableObject {
                 let m = items[k]
                 var it = SyncResult.Item(id: m.id, start: g.position[k]! - t0)
                 if let e = placedBy[k] {
-                    it.confidence = e.confidence
+                    it.agreement = e.agreement
+                    it.windows = e.windows
                     let other = e.i == k ? e.j : e.i
                     it.matchedTo = items[other].name
-                    if let d = e.driftMs {
+                    if drift, let d = e.driftMs {
                         it.driftMs = d
-                        if abs(d) > 1000 / fps {
-                            warnings.append("\(items[e.j].name) drifts \(Int(d.rounded())) ms against \(items[e.i].name) over \(Int(e.overlap)) s. Sync is exact at the start; re-sync later sections if lips slip.")
+                        if abs(d) / 2 > 1000 / fps {
+                            warnings.append("\(items[e.j].name) drifts \(Int(d.rounded())) ms against \(items[e.i].name) over \(Int(e.overlap / 60)) min. Sync is exact in the middle, so each end is about \(Int(abs(d) / 2)) ms off.")
                         }
                     }
                 }
@@ -399,7 +399,7 @@ final class AppState: ObservableObject {
 
     // MARK: timeline layout (shared by the window and the XML)
 
-    struct LaneClip: Identifiable {
+    struct LaneClip: Identifiable, Equatable {
         var id: UUID            // media id
         var start: Double       // seconds on the combined timeline
         var group: Int?         // sync group index, nil = unsynced
@@ -429,12 +429,15 @@ final class AppState: ObservableObject {
     }
 
     func timeline() -> TimelineLayout {
-        guard let r = result else { return TimelineLayout() }
         let gap = 2.0
         var lay = TimelineLayout()
+        // before the first sync every clip is loose, end to end on its camera's track
+        let r = result ?? SyncResult(unsynced: media.map { $0.id })
+        let showLoose = includeUnsynced || result == nil
         // order sync groups by when they were recorded
         func when(_ g: SyncResult.Group) -> Date {
-            g.items.compactMap { info($0.id)?.recordedAt }.min() ?? .distantFuture
+            let clips = g.items.compactMap { info($0.id) }
+            return clips.compactMap { $0.originalDate }.min() ?? clips.compactMap { $0.recordedAt }.min() ?? .distantFuture
         }
         let ordered = r.groups.sorted { (when($0), $0.index) < (when($1), $1.index) }
         var placed: [(UUID, Double, Int?)] = []
@@ -444,10 +447,10 @@ final class AppState: ObservableObject {
             for it in g.items { placed.append((it.id, offset + it.start, g.index)) }
             offset += g.length + gap
         }
-        if includeUnsynced {
+        if showLoose {
             var cursor: [String: Double] = [:]
             let loose = r.unsynced.compactMap { info($0) }
-                .sorted { ($0.recordedAt ?? .distantFuture, $0.name) < ($1.recordedAt ?? .distantFuture, $1.name) }
+                .sorted { ($0.originalDate ?? $0.recordedAt ?? .distantFuture, $0.name) < ($1.originalDate ?? $1.recordedAt ?? .distantFuture, $1.name) }
             for m in loose {
                 let key = "\(m.kind)|\(m.camera)"
                 let s = cursor[key] ?? offset

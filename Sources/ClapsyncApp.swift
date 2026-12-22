@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in Demo.runIfRequested() }
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in AppState.shared.add(urls) }
     }
@@ -17,8 +20,9 @@ struct ClapsyncApp: App {
         WindowGroup("Clapsync") {
             ContentView()
                 .environmentObject(state)
-                .frame(minWidth: 980, minHeight: 620)
+                .frame(minWidth: 820, minHeight: 440)
         }
+        .defaultSize(width: 1180, height: 620)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Media…") { state.openPanel() }.keyboardShortcut("o")
