@@ -107,11 +107,8 @@ final class AppState: ObservableObject {
         return (p[0], p[1])
     }
 
-    var projectName: String {
-        guard let first = media.first else { return "Clapsync" }
-        let folder = first.url.deletingLastPathComponent().lastPathComponent
-        return folder.isEmpty ? "Clapsync" : folder
-    }
+    /// The folder all files share, e.g. "Wedding" for Wedding/CamA and Wedding/Sound.
+    var projectName: String { CameraNaming.projectName(media.map { $0.url }) }
 
     func groupIndex(of id: UUID) -> Int? {
         result?.groups.first { g in g.items.contains { $0.id == id } }?.index
@@ -450,7 +447,7 @@ final class AppState: ObservableObject {
         if showLoose {
             var cursor: [String: Double] = [:]
             let loose = r.unsynced.compactMap { info($0) }
-                .sorted { ($0.originalDate ?? $0.recordedAt ?? .distantFuture, $0.name) < ($1.originalDate ?? $1.recordedAt ?? .distantFuture, $1.name) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             for m in loose {
                 let key = "\(m.kind)|\(m.camera)"
                 let s = cursor[key] ?? offset

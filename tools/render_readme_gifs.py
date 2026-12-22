@@ -163,7 +163,7 @@ def draw1(c, f):
     pressed = 12 <= f < 16
     rrect(c, W - 130, y - 1, 96, 26, 7); c.set_source_rgb(*(BLUE if not pressed else (0.18, 0.42, 0.8))); c.fill()
     text(c, "Sync  ⌘R", W - 82, y + 16, 12, (1, 1, 1), True, "center")
-render("sync-timeline", 140, draw1)
+# sync-timeline.gif is a film of the real app now: see docs/building.md
 
 # ---------------------------------------------------------------- 2. how a match is found
 REC_T0, REC_LEN, CAM_LEN, TRUTH = 0, 300, 60, 137.3

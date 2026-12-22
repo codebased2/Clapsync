@@ -83,6 +83,18 @@ enum CameraNaming {
         return false
     }
 
+    /// Name of the deepest folder that holds every file, skipping card folders such as DCIM or CLIP.
+    static func projectName(_ urls: [URL]) -> String {
+        guard var common = urls.first?.deletingLastPathComponent().standardizedFileURL.pathComponents else { return "Clapsync" }
+        for u in urls.dropFirst() {
+            let d = u.deletingLastPathComponent().standardizedFileURL.pathComponents
+            var n = 0
+            while n < min(common.count, d.count) && common[n] == d[n] { n += 1 }
+            common = Array(common.prefix(n))
+        }
+        return common.last { !isGeneric($0) && $0 != "/" && $0 != "Volumes" } ?? "Clapsync"
+    }
+
     /// Leading letters of a file name: A001C003 -> A, IMG_1234 -> IMG, GX010023 -> GX, ZOOM0001 -> ZOOM.
     static func filePrefix(_ name: String) -> String {
         let base = (name as NSString).deletingPathExtension
